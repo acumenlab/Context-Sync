@@ -2,12 +2,14 @@
 
 
 ![Chrome Extension](https://img.shields.io/badge/Platform-Chrome%20Extension-blue)
-![Firefox Extension](https://img.shields.io/badge/Platform-Firefox%20Extension-orange)
+[![Firefox Extension](https://img.shields.io/badge/Platform-Firefox%20Extension-orange)](https://addons.mozilla.org/en-US/firefox/addon/context-sync/)
 ![Manifest V3](https://img.shields.io/badge/Manifest-V3-green)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 ![Status](https://img.shields.io/badge/Status-Active-success)
 ![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)
 ![Version](https://img.shields.io/badge/Version-1.1.0-purple)
+
+> **Fork notice:** This is a Firefox-compatible fork of [Vineetpandey0/Context-Sync](https://github.com/Vineetpandey0/Context-Sync), originally created by [Vineet Pandey](https://github.com/Vineetpandey0). All original design, code, and credit belong to the original author. This fork adds Firefox support while keeping the Chrome extension working.
 
 > **Never lose a conversation again.** Save, copy, download, and port your AI context across sessions, accounts, and any platform — Claude, ChatGPT, Gemini, or DeepSeek.
 
@@ -28,6 +30,19 @@
   ███████║   ██║   ██║ ╚████║╚██████╗
   ╚══════╝   ╚═╝   ╚═╝  ╚═══╝ ╚═════╝
 ```
+
+---
+
+## 🌐 What's different in this fork
+
+This repository is a fork of [Vineetpandey0/Context-Sync](https://github.com/Vineetpandey0/Context-Sync) by [Vineet Pandey](https://github.com/Vineetpandey0), made to bring the extension to Firefox:
+
+- **Published on Firefox Add-ons:** [Install Context Sync for Firefox](https://addons.mozilla.org/en-US/firefox/addon/context-sync/)
+- **Cross-browser MV3 manifest:** declares both `background.service_worker` (Chrome 121+) and `background.scripts` (Firefox 121+), plus `browser_specific_settings.gecko` with `data_collection_permissions: none`.
+- **Firefox-compatible icons:** resized `16/48/128` icons to match their declared dimensions and remove `ICON_SIZE_INVALID` lint warnings.
+- **Chrome compatibility retained:** the upstream functionality and Chrome install flow are unchanged.
+
+All original work and credit belong to Vineet Pandey. The Firefox port changes are maintained in this fork.
 
 ---
 
@@ -203,40 +218,44 @@ No cloud servers. No sign-up. Everything runs locally in your browser.
 
 ## 🚀 Installation
 
-Since this extension is not yet on the Chrome Web Store, install it in **Developer Mode**:
-
-### Step 1 — Download the extension files
-
-```bash
-git clone https://github.com/Vineetpandey0/context-sync.git
-cd context-sync
-```
-
-### Step 2 — Open Chrome Extensions
-
-Go to `chrome://extensions` in your browser.
-
-### Step 3 — Enable Developer Mode
-
-Toggle **Developer Mode** on (top right corner).
-
-### Step 4 — Load the extension
-
-Click **"Load unpacked"** and select the folder containing `manifest.json`.
-
-### Step 5 — Verify installation
-
-You should see the 🦞 lobster icon appear in your Chrome toolbar. If it's hidden, click the puzzle piece icon and pin it.
-
 ### Firefox
 
-The same extension directory also works in Firefox 121+:
+Install directly from [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/context-sync/).
+
+For local development, the same extension directory works in Firefox 121+:
 
 1. Open `about:debugging#/runtime/this-firefox`
 2. Click **Load Temporary Add-on…**
 3. Select `manifest.json` from this folder
 
-For local development you can also run `npx web-ext run`, and for a permanent install submit a packaged build to [addons.mozilla.org](https://addons.mozilla.org/).
+You can also run `npx web-ext run` for local testing.
+
+### Chrome / Chromium (Developer Mode)
+
+Since this extension is not yet on the Chrome Web Store, install it in **Developer Mode**:
+
+#### Step 1 — Download the extension files
+
+```bash
+git clone https://github.com/acumenlab/Context-Sync.git
+cd Context-Sync
+```
+
+#### Step 2 — Open Chrome Extensions
+
+Go to `chrome://extensions` in your browser.
+
+#### Step 3 — Enable Developer Mode
+
+Toggle **Developer Mode** on (top right corner).
+
+#### Step 4 — Load the extension
+
+Click **"Load unpacked"** and select the folder containing `manifest.json`.
+
+#### Step 5 — Verify installation
+
+You should see the 🦞 lobster icon appear in your Chrome toolbar. If it's hidden, click the puzzle piece icon and pin it.
 
 ---
 
@@ -566,6 +585,8 @@ Pull requests are welcome! Here's how to get started:
 ## 📄 License
 
 MIT License — see [LICENSE](./LICENSE) for details.
+
+Original work Copyright (c) 2026 Vineet Pandey. Firefox port modifications by Aryan Sharma.
 
 ---
 
