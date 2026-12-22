@@ -333,7 +333,7 @@ For a code change: `chrome://extensions` (Chrome) or `about:addons` (Firefox) �
 
 ## 💉 One-Click Cross-Platform Injection
 
-Every supported AI has a native **Export** button injected directly into its toolbar by the extension.
+Every supported AI has a native **Export** button injected directly into its toolbar by the extension. The button is hidden on empty chats and appears after the first message, so there is always something to export.
 
 ### How to use it
 
@@ -592,7 +592,7 @@ Original work Copyright (c) 2026 Vineet Pandey. Firefox port modifications by Ar
 A: Only if you add a Gemini API key for compression. Without it, everything stays 100% local in `chrome.storage.local`. The cross-platform injection pipeline uses local storage as a relay — no external calls.
 
 **Q: The Export button doesn't appear in the toolbar.**  
-A: The injectors retry up to 30 times (every 500 ms) and watch via MutationObserver. Try refreshing the page. If it consistently fails, the host site may have updated its DOM — please open an issue.
+A: On an empty chat it is intentionally hidden until the first message. Otherwise, the injectors retry up to 30 times (every 500 ms) and watch via MutationObserver. Try refreshing the page. If it consistently fails on a non-empty chat, the host site may have updated its DOM — please open an issue.
 
 **Q: Did the context get sent automatically?**
 A: No. Every receiver injects the context and stops so you can review and edit it before pressing Send yourself. If injection fails, a banner appears asking you to paste manually.

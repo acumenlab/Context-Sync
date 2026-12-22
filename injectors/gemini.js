@@ -331,6 +331,23 @@ function scrapeCurrentConversation() {
   return messages;
 }
 
+function geminiHasMessageNodes() {
+  return !!document.querySelector(
+    "user-query-content, model-response, .query-text, message-content"
+  );
+}
+
+function hasGeminiMessages() {
+  const path = window.location.pathname;
+  // Existing chats are /app/<conversation-id>; trust the URL as soon as it
+  // exists so Export doesn't depend on Gemini's changing message markup.
+  if (/\/app\/[^/?#]+/.test(path)) return true;
+  // Explicit new/empty chat URLs (/app or /u/0/app) must not fall back to
+  // message nodes: stale nodes from the previous SPA chat can linger.
+  if (/\/app\/?$/.test(path)) return false;
+  return geminiHasMessageNodes();
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // BLOCK E — Shared UI utilities
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -692,44 +709,78 @@ function findGeminiSlot() {
 }
 
 function injectFloatingButton() {
-  if (document.getElementById("cc-ask-ai-btn")) return;
+  if (!hasGeminiMessages()) return false;
+  if (document.getElementById("cc-ask-ai-btn")) return true;
   ensureStyles();
   const btn = createAskAIButton();
   btn.classList.add("cc-floating");
-  document.body.appendChild(btn);
+  (document.body || document.documentElement).appendChild(btn);
   console.warn("[ContextSync] Gemini toolbar slot not found; Export mounted as floating fallback button.");
+  return true;
 }
 
 function injectGeminiButton() {
-  if (document.getElementById("cc-ask-ai-btn")) return;
+  if (!hasGeminiMessages()) return false;
+  if (document.getElementById("cc-ask-ai-btn")) return true;
   ensureStyles();
   const slot = findGeminiSlot();
-  if (!slot) return;
+  if (!slot) return false;
   const btn = createAskAIButton();
   const toolbox = slot.querySelector("toolbox-drawer");
-  toolbox ? slot.insertBefore(btn, toolbox) : slot.appendChild(btn);
+  // insertBefore requires a direct child. Gemini can wrap toolbox-drawer in
+  // another element; a thrown NotFoundError here used to abort init and
+  // leave Export permanently missing.
+  if (toolbox && toolbox.parentElement === slot) {
+    slot.insertBefore(btn, toolbox);
+  } else {
+    slot.appendChild(btn);
+  }
+  return btn.isConnected;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // BLOCK H — MutationObserver to survive Angular re-renders
 // ═══════════════════════════════════════════════════════════════════════════════
 
+let _geminiObserver = null;
 function observeGeminiDOM() {
-  const observer = new MutationObserver(() => {
-    if (!document.getElementById("cc-ask-ai-btn")) injectGeminiButton();
+  if (_geminiObserver) return;
+  _geminiObserver = new MutationObserver(() => {
+    try {
+      const btn = document.getElementById("cc-ask-ai-btn");
+      if (!hasGeminiMessages()) {
+        btn?.remove();
+        if (_panelOpen) closePanel();
+        return;
+      }
+      if (!btn) injectGeminiButton();
+    } catch (e) {
+      console.warn("[ContextSync] Gemini button observer failed:", e);
+    }
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  _geminiObserver.observe(document.documentElement || document.body, { childList: true, subtree: true });
 }
 
 let _injectAttempts = 0;
 function retryInjectButton() {
-  if (document.getElementById("cc-ask-ai-btn")) { observeGeminiDOM(); return; }
-  if (_injectAttempts++ > 30) { injectFloatingButton(); return; }
-  injectGeminiButton();
+  observeGeminiDOM();
+  if (!hasGeminiMessages()) {
+    document.getElementById("cc-ask-ai-btn")?.remove();
+    if (_panelOpen) closePanel();
+    return;
+  }
+  if (document.getElementById("cc-ask-ai-btn")) return;
+  if (_injectAttempts++ > 30) {
+    try { injectFloatingButton(); } catch (e) { console.warn("[ContextSync] Gemini floating Export failed:", e); }
+    return;
+  }
+  try {
+    injectGeminiButton();
+  } catch (e) {
+    console.warn("[ContextSync] Gemini Export injection failed:", e);
+  }
   if (!document.getElementById("cc-ask-ai-btn")) {
     setTimeout(retryInjectButton, 500);
-  } else {
-    observeGeminiDOM();
   }
 }
 
@@ -771,7 +822,29 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 // BLOCK J — Entry point
 // ═══════════════════════════════════════════════════════════════════════════════
 
+let _lastGeminiHref = window.location.href;
+let _geminiNavStarted = false;
+function handleGeminiNav() {
+  if (window.location.href === _lastGeminiHref) return;
+  _lastGeminiHref = window.location.href;
+  document.getElementById("cc-ask-ai-btn")?.remove();
+  document.getElementById("cc-ask-ai-panel")?.remove();
+  _panel = null;
+  _panelOpen = false;
+  _injectAttempts = 0;
+  retryInjectButton();
+}
+function startGeminiNavWatch() {
+  if (_geminiNavStarted) return;
+  _geminiNavStarted = true;
+  const navObserver = new MutationObserver(handleGeminiNav);
+  navObserver.observe(document.documentElement, { childList: true, subtree: false });
+  setInterval(handleGeminiNav, 1000);
+}
+
 function init() {
+  startGeminiNavWatch();
+  observeGeminiDOM();
   // Triple-fire to cover Angular's delayed hydration (0ms, 1.5s, 3s)
   tryInjectContext();
   setTimeout(tryInjectContext, 1500);

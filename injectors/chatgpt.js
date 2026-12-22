@@ -224,6 +224,24 @@ function scrapeCurrentConversation() {
   return messages;
 }
 
+function isChatGPTConversationUrl() {
+  const path = window.location.pathname.replace(/\/+$/, "");
+  return /\/c\/(?!new(?:\/|$))[^/?#]+/.test(path);
+}
+
+function hasChatGPTMessageNodes() {
+  return !!document.querySelector(
+    '[data-content-search-unit-key], [data-chatgpt-search-unit-key],' +
+    '[data-conversation-role], [data-turn], [data-message-author-role]'
+  );
+}
+
+function hasChatGPTMessages() {
+  // URL check prevents stale transcript nodes from a previous conversation
+  // from keeping/exporting Export on a brand-new empty chat.
+  return isChatGPTConversationUrl() && hasChatGPTMessageNodes();
+}
+
 // BLOCK C — Shared UI helpers
 function showBanner(msg, isError = false) {
   document.getElementById("cc-banner")?.remove();
@@ -302,6 +320,10 @@ function copyCurrentChat() {
 }
 
 function sendFromThisPage(target) {
+  if (!isChatGPTConversationUrl()) {
+    showBanner("No conversation found on this page.", true);
+    return;
+  }
   const messages = scrapeCurrentConversation();
   if (!messages.length) { showBanner("No conversation found on this page.", true); return; }
   const title = messages.find(m => m.type === "user")?.content?.slice(0, 60) || "Untitled";
@@ -640,6 +662,7 @@ function findChatGPTSlot() {
 }
 
 function injectFloatingButton() {
+  if (!hasChatGPTMessages()) return false;
   if (ccVisibleBtn()) return true;
   document.getElementById("cc-ask-ai-btn")?.remove(); // stale/detached node
   ensureStyles();
@@ -651,6 +674,7 @@ function injectFloatingButton() {
 }
 
 function injectChatGPTButton() {
+  if (!hasChatGPTMessages()) return false;
   const existing = ccVisibleBtn();
   const slot = findChatGPTSlot();
   if (!slot) return false;
@@ -674,6 +698,12 @@ function scheduleEnsureButton(delay) {
 
 function ensureChatGPTButton() {
   _injectTimer = null;
+  if (!hasChatGPTMessages()) {
+    document.getElementById("cc-ask-ai-btn")?.remove();
+    if (_panelOpen) closePanel();
+    watchForButtonRemoval();
+    return;
+  }
   const existing = ccVisibleBtn();
   if (existing && !existing.classList.contains("cc-floating")) {
     watchForButtonRemoval();
@@ -699,6 +729,11 @@ function watchForButtonRemoval() {
   if (_chatgptObserver) return;
   _chatgptObserver = new MutationObserver(() => {
     const btn = ccVisibleBtn();
+    if (!hasChatGPTMessages()) {
+      btn?.remove();
+      if (_panelOpen) closePanel();
+      return;
+    }
     if (!btn) {
       _injectAttempts = 0;
       scheduleEnsureButton(300);

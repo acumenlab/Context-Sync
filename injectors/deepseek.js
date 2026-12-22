@@ -100,6 +100,16 @@ function scrapeCurrentConversation() {
   return messages;
 }
 
+function deepseekHasMessageNodes() {
+  return !!document.querySelector(
+    ".fbb737a4, .f9bf7997, [class*='user-message'], [class*='assistant-message'], .ds-markdown"
+  );
+}
+
+function hasDeepSeekMessages() {
+  return deepseekHasMessageNodes();
+}
+
 // BLOCK C — Shared UI helpers
 function showBanner(msg, isError = false) {
   document.getElementById("cc-banner")?.remove();
@@ -517,6 +527,7 @@ function findDeepSeekSlot() {
 }
 
 function injectFloatingButton() {
+  if (!hasDeepSeekMessages()) return;
   if (document.getElementById("cc-ask-ai-btn")) return;
   ensureStyles();
   const btn = createAskAIButton();
@@ -526,6 +537,7 @@ function injectFloatingButton() {
 }
 
 function injectDeepSeekButton() {
+  if (!hasDeepSeekMessages()) return;
   if (document.getElementById("cc-ask-ai-btn")) return;
   ensureStyles();
   const slot = findDeepSeekSlot();
@@ -540,7 +552,13 @@ let _deepseekObserver = null;
 function watchForButtonRemoval() {
   if (_deepseekObserver) return;
   _deepseekObserver = new MutationObserver(() => {
-    if (!document.getElementById("cc-ask-ai-btn")) {
+    const btn = document.getElementById("cc-ask-ai-btn");
+    if (!deepseekHasMessageNodes()) {
+      btn?.remove();
+      if (_panelOpen) closePanel();
+      return;
+    }
+    if (!btn && hasDeepSeekMessages()) {
       setTimeout(injectDeepSeekButton, 300);
     }
   });
@@ -549,7 +567,14 @@ function watchForButtonRemoval() {
 
 let _injectAttempts = 0;
 function retryInjectButton() {
+  if (!deepseekHasMessageNodes()) {
+    document.getElementById("cc-ask-ai-btn")?.remove();
+    if (_panelOpen) closePanel();
+    watchForButtonRemoval();
+    return;
+  }
   if (document.getElementById("cc-ask-ai-btn")) { watchForButtonRemoval(); return; }
+  if (!hasDeepSeekMessages()) { watchForButtonRemoval(); return; }
   if (_injectAttempts++ > 30) { injectFloatingButton(); return; }
   injectDeepSeekButton();
   if (!document.getElementById("cc-ask-ai-btn")) {

@@ -657,7 +657,12 @@ function createExportButton() {
   return btn;
 }
 
+function hasClaudeMessages() {
+  return !!document.querySelector('[data-testid="user-message"], .font-claude-response');
+}
+
 function injectButton() {
+  if (!hasClaudeMessages()) return false;
   ensureStyles();
   const slot = findSlot();
   if (!slot) return false;
@@ -679,6 +684,7 @@ function injectButton() {
 // floating button beats a missing feature. Removed automatically once the
 // toolbar slot appears (observer code path re-runs injectButton).
 function injectFloatingButton() {
+  if (!hasClaudeMessages()) return;
   ensureStyles();
   let btn = document.getElementById(CC_BTN_ID);
   if (btn && btn.classList.contains("cc-floating")) return;
@@ -709,6 +715,11 @@ function scheduleEnsureButton(delay = 150) {
 
 function ensureButton() {
   _ensureTimer = null;
+  if (!hasClaudeMessages()) {
+    document.getElementById(CC_BTN_ID)?.remove();
+    if (_panelOpen) closePanel();
+    return;
+  }
   const existing = document.getElementById(CC_BTN_ID);
   const slot = findSlot();
   if (!slot) return; // retryInject handles the floating fallback after retries
@@ -753,6 +764,11 @@ function isConversationPage() {
 
 let _injectAttempts = 0;
 function retryInject() {
+  if (!hasClaudeMessages()) {
+    document.getElementById(CC_BTN_ID)?.remove();
+    if (_panelOpen) closePanel();
+    return;
+  }
   const existing = document.getElementById(CC_BTN_ID);
   const slot = findSlot();
   if (
