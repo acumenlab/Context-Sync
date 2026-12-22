@@ -100,16 +100,27 @@ function storageGetAll() {
 }
 
 async function storageSave(conversation) {
+  // Single-writer path via background (cap + quota errors handled there).
+  const viaBackground = await new Promise((resolve) => {
+    chrome.runtime.sendMessage({ action: "upsertConversation", conversation }, (res) => {
+      if (chrome.runtime.lastError || !res?.ok) {
+        if (res?.error) console.warn("[ContextSync] background save failed:", res.error);
+        resolve(false); return;
+      }
+      resolve(true);
+    });
+  });
+  if (viaBackground) return true;
+  // Fallback: direct write (background unavailable), with cap + error check.
   const all = await storageGetAll();
-  const last = all[all.length - 1];
-  if (last && last.url === conversation.url && last.messages.length === conversation.messages.length) {
-    all[all.length - 1] = { ...conversation, id: last.id, savedAt: last.savedAt };
-  } else {
-    all.push(conversation);
-  }
+  const idx = all.findIndex(c => c.url === conversation.url && c.source === conversation.source);
+  if (idx >= 0) all[idx] = { ...conversation, id: all[idx].id }; else all.push(conversation);
   const trimmed = all.slice(-MAX_CONVERSATIONS);
   return new Promise((resolve) => {
-    chrome.storage.local.set({ [STORAGE_KEY]: trimmed }, () => resolve());
+    chrome.storage.local.set({ [STORAGE_KEY]: trimmed }, () => {
+      if (chrome.runtime.lastError) console.warn("[ContextSync] storageSave failed:", chrome.runtime.lastError.message);
+      resolve(!chrome.runtime.lastError);
+    });
   });
 }
 
@@ -192,6 +203,16 @@ function formatContextBlock(conversation) {
 
 
 // ── Copy current chat to clipboard ──────────────────────────────────────────
+function fallbackCopy(text) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove(); return ok;
+  } catch { return false; }
+}
+
 function copyCurrentChat() {
   const messages = scrapeMessages();
   if (!messages.length) { showToast("No messages found to copy."); return; }
@@ -205,9 +226,13 @@ function copyCurrentChat() {
   for (const msg of messages) {
     lines.push(`${msg.type === "user" ? "User" : "Claude"}: ${msg.content}`, "");
   }
-  navigator.clipboard.writeText(lines.join("\n")).then(
+  const text = lines.join("\n");
+  (navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("Clipboard API unavailable"))).then(
     () => showToast("✓ Conversation copied to clipboard"),
-    () => showToast("⚠️ Copy failed — try again.")
+    () => { // clipboard API can reject on Wayland/Linux — legacy path as fallback
+      if (fallbackCopy(text)) showToast("✓ Conversation copied to clipboard");
+      else showToast("⚠️ Copy failed — clipboard unavailable. Use Download instead.");
+    }
   );
 }
 
@@ -224,16 +249,22 @@ function downloadCurrentChat() {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000); // defer: immediate revoke can cancel the download (observed on slow/confined Firefox)
   showToast("✓ Downloading JSON…");
 }
 
 // ── Send to AI ────────────────────────────────────────────────────────────────
 async function sendToAI(target) {
-  const all = await storageGetAll();
-  if (!all.length) { showToast("⚠️ No saved conversations. Click Refresh in the popup first."); return; }
-
-  const conversation = all.slice().reverse().find(c => c.url === window.location.href) || all[all.length - 1];
+  // Prefer the live DOM (same as the other injectors): the autosaved copy can
+  // lag by the debounce window, be from a previous conversation, or be absent.
+  let conversation = null;
+  const live = scrapeMessages();
+  if (live.length) conversation = Capsule.build(live, window.location.href);
+  else {
+    const all = await storageGetAll();
+    conversation = all.slice().reverse().find(c => c.url === window.location.href) || null;
+  }
+  if (!conversation) { showToast("⚠️ No messages found on this page to send."); return; }
   const ctx = formatContextBlock(conversation);
   if (!ctx) { showToast("No messages to send."); return; }
 
@@ -303,9 +334,9 @@ function ensureStyles() {
       padding: 0 10px !important;
       height: 32px !important;
       background: transparent !important;
-      border: 1px solid hsl(var(--border-300) / 0.45) !important;
+      border: 1px solid hsl(var(--border-300, 220 10% 65%) / 0.45) !important;
       border-radius: 8px !important;
-      color: hsl(var(--text-400)) !important;
+      color: hsl(var(--text-400, 220 10% 35%)) !important;
       cursor: pointer !important;
       font-family: inherit !important;
       font-size: 12px !important;
@@ -317,20 +348,20 @@ function ensureStyles() {
       box-shadow: none !important;
     }
     #cc-ask-ai-btn:hover {
-      background: hsl(var(--bg-200)) !important;
-      border-color: hsl(var(--border-200)) !important;
-      color: hsl(var(--text-200)) !important;
+      background: hsl(var(--bg-200, 220 10% 92%)) !important;
+      border-color: hsl(var(--border-200, 220 10% 75%)) !important;
+      color: hsl(var(--text-200, 220 10% 20%)) !important;
     }
     #cc-ask-ai-btn.active {
-      background: hsl(var(--bg-200)) !important;
-      border-color: hsl(var(--border-200)) !important;
-      color: hsl(var(--text-100)) !important;
+      background: hsl(var(--bg-200, 220 10% 92%)) !important;
+      border-color: hsl(var(--border-200, 220 10% 75%)) !important;
+      color: hsl(var(--text-100, 220 10% 10%)) !important;
     }
 
     #cc-ask-ai-panel {
       position: fixed !important;
-      background: hsl(var(--bg-000)) !important;
-      border: 1px solid hsl(var(--border-300) / 0.5) !important;
+      background: hsl(var(--bg-000, 0 0% 100%)) !important;
+      border: 1px solid hsl(var(--border-300, 220 10% 65%) / 0.5) !important;
       border-radius: 14px !important;
       padding: 8px !important;
       box-shadow: 0 8px 32px rgba(0,0,0,0.14), 0 0 0 1px rgba(0,0,0,0.03) !important;
@@ -352,11 +383,11 @@ function ensureStyles() {
     .cc-panel-hdr {
       font-size: 10px !important;
       font-weight: 700 !important;
-      color: hsl(var(--text-500)) !important;
+      color: hsl(var(--text-500, 220 10% 50%)) !important;
       text-transform: uppercase !important;
       letter-spacing: 0.8px !important;
       padding: 3px 8px 8px !important;
-      border-bottom: 1px solid hsl(var(--border-300) / 0.35) !important;
+      border-bottom: 1px solid hsl(var(--border-300, 220 10% 65%) / 0.35) !important;
       margin-bottom: 2px !important;
     }
     .cc-ai-opt {
@@ -373,7 +404,7 @@ function ensureStyles() {
       transition: background 0.12s, transform 0.1s !important;
       text-align: left !important;
     }
-    .cc-ai-opt:hover { background: hsl(var(--bg-100)) !important; transform: translateX(2px) !important; }
+    .cc-ai-opt:hover { background: hsl(var(--bg-100, 220 10% 97%)) !important; transform: translateX(2px) !important; }
     .cc-ai-opt:active { transform: scale(0.97) !important; }
     .cc-ai-ico {
       width: 28px !important; height: 28px !important;
@@ -381,10 +412,10 @@ function ensureStyles() {
       display: flex !important; align-items: center !important; justify-content: center !important;
       flex-shrink: 0 !important;
     }
-    .cc-ai-lbl { font-size: 13px !important; font-weight: 600 !important; color: hsl(var(--text-100)) !important; display:block !important; }
-    .cc-ai-sub { font-size: 10px !important; color: hsl(var(--text-500)) !important; display:block !important; margin-top:1px !important; }
-    .cc-arr { margin-left: auto !important; color: hsl(var(--text-500)) !important; flex-shrink: 0 !important; }
-    .cc-divider { height: 1px !important; background: hsl(var(--border-300) / 0.35) !important; margin: 3px 0 !important; }
+    .cc-ai-lbl { font-size: 13px !important; font-weight: 600 !important; color: hsl(var(--text-100, 220 10% 10%)) !important; display:block !important; }
+    .cc-ai-sub { font-size: 10px !important; color: hsl(var(--text-500, 220 10% 50%)) !important; display:block !important; margin-top:1px !important; }
+    .cc-arr { margin-left: auto !important; color: hsl(var(--text-500, 220 10% 50%)) !important; flex-shrink: 0 !important; }
+    .cc-divider { height: 1px !important; background: hsl(var(--border-300, 220 10% 65%) / 0.35) !important; margin: 3px 0 !important; }
     .cc-action-row {
       display: flex !important;
       gap: 4px !important;
@@ -398,9 +429,9 @@ function ensureStyles() {
       gap: 6px !important;
       padding: 7px 10px !important;
       background: transparent !important;
-      border: 1px solid hsl(var(--border-300) / 0.4) !important;
+      border: 1px solid hsl(var(--border-300, 220 10% 65%) / 0.4) !important;
       border-radius: 8px !important;
-      color: hsl(var(--text-400)) !important;
+      color: hsl(var(--text-400, 220 10% 35%)) !important;
       cursor: pointer !important;
       font-family: inherit !important;
       font-size: 11px !important;
@@ -409,11 +440,17 @@ function ensureStyles() {
       white-space: nowrap !important;
     }
     .cc-action-btn:hover {
-      background: hsl(var(--bg-100)) !important;
-      border-color: hsl(var(--border-200)) !important;
-      color: hsl(var(--text-200)) !important;
+      background: hsl(var(--bg-100, 220 10% 97%)) !important;
+      border-color: hsl(var(--border-200, 220 10% 75%)) !important;
+      color: hsl(var(--text-200, 220 10% 20%)) !important;
     }
     .cc-action-btn:active { opacity: 0.75 !important; }
+    #cc-ask-ai-btn.cc-floating {
+      position: fixed !important; right: 16px !important; bottom: 96px !important;
+      z-index: 2147483647 !important; background: #27272a !important;
+      border-color: #52525b !important; color: #fafafa !important;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.35) !important;
+    }
   `;
   document.head.appendChild(s);
 }
@@ -428,19 +465,30 @@ function ensureStyles() {
 //     <div>                                                         ← model selector
 //     <div>                                                         ← voice btn
 function findSlot() {
-  // 1. Anchor on the + button — most stable identifier
-  const plusBtn = document.querySelector('button[aria-label="Add files, connectors, and more"]');
+  // 1. Anchor on the + button. Exact English label first, then any locale
+  //    whose label still contains the distinctive "Add files" fragment.
+  let plusBtn = document.querySelector('button[aria-label="Add files, connectors, and more"]');
+  if (!plusBtn) {
+    plusBtn = [...document.querySelectorAll("button[aria-label]")]
+      .find(b => /add files/i.test(b.getAttribute("aria-label") || ""));
+  }
+  // 2. Locale-agnostic anchor: the button immediately preceding the chat input's toolbar.
+  if (!plusBtn) {
+    const input = document.querySelector('[data-testid="chat-input"]');
+    const row = input?.closest("form") || input?.parentElement?.parentElement;
+    plusBtn = row?.querySelector("button") || null;
+  }
   if (!plusBtn) return null;
 
-  // 2. Its grandparent is the flex-1 container. Find the chip slot inside it.
+  // 3. Its grandparent is the flex-1 container. Find the chip slot inside it.
   const flexContainer = plusBtn.closest('.relative.flex-1') || plusBtn.parentElement?.parentElement;
   if (!flexContainer) return null;
 
-  // 3. The chip slot is a flex row inside that container (after the + button wrapper)
+  // 4. The chip slot is a flex row inside that container (after the + button wrapper)
   const chipSlot = flexContainer.querySelector('.flex.flex-row.items-center.min-w-0.gap-1');
   if (chipSlot) return chipSlot;
 
-  // 4. Fallback: insert right after the + button's wrapper div
+  // 5. Fallback: insert right after the + button's wrapper div
   const plusWrapper = plusBtn.parentElement;
   return plusWrapper?.parentElement || null;
 }
@@ -555,14 +603,8 @@ function closePanel() {
   _panelOpen = false;
 }
 
-function injectButton() {
-  if (document.getElementById(CC_BTN_ID)) return;
-
-  ensureStyles();
-
-  const slot = findSlot();
-  if (!slot) return;
-
+let _outsideClickBound = false;
+function createExportButton() {
   const btn = document.createElement("button");
   btn.id = CC_BTN_ID;
   btn.type = "button";
@@ -575,18 +617,37 @@ function injectButton() {
     </svg>
     Export
   `;
-
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
     _panelOpen ? closePanel() : openPanel(btn);
   });
+  if (!_outsideClickBound) {
+    _outsideClickBound = true;
+    document.addEventListener("click", (e) => {
+      if (_panelOpen && !_panel?.contains(e.target) && !e.target.closest?.("#" + CC_BTN_ID)) closePanel();
+    });
+  }
+  return btn;
+}
 
-  document.addEventListener("click", (e) => {
-    if (_panelOpen && !_panel?.contains(e.target) && e.target !== btn) closePanel();
-  });
+function injectButton() {
+  if (document.getElementById(CC_BTN_ID)) return;
+  ensureStyles();
+  const slot = findSlot();
+  if (!slot) return;
+  slot.appendChild(createExportButton());
+}
 
-  // Insert into chip slot
-  slot.appendChild(btn);
+// Last resort: if Claude's toolbar cannot be found (new DOM/locale), a visible
+// floating button beats a missing feature. Removed automatically once the
+// toolbar slot appears (observer code path re-runs injectButton).
+function injectFloatingButton() {
+  if (document.getElementById(CC_BTN_ID)) return;
+  ensureStyles();
+  const btn = createExportButton();
+  btn.classList.add("cc-floating");
+  document.body.appendChild(btn);
+  console.warn("[ContextSync] Claude toolbar slot not found; Export mounted as floating fallback button.");
 }
 
 // ── Message listener ──────────────────────────────────────────────────────────
@@ -604,7 +665,12 @@ function startObserver() {
   _observer = new MutationObserver((mutations) => {
     if (mutations.some((m) => m.addedNodes.length > 0 || m.type === "characterData")) {
       scheduleConversationSave();
-      if (!document.getElementById(CC_BTN_ID)) setTimeout(injectButton, 300);
+      const existing = document.getElementById(CC_BTN_ID);
+      if (!existing) setTimeout(injectButton, 300);
+      else if (existing.classList.contains("cc-floating")) setTimeout(() => {
+        const slot = findSlot();
+        if (slot) { existing.remove(); slot.appendChild(createExportButton()); }
+      }, 300);
     }
   });
   _observer.observe(document.body, { childList: true, subtree: true, characterData: true });
@@ -621,7 +687,7 @@ function isConversationPage() {
 let _injectAttempts = 0;
 function retryInject() {
   if (document.getElementById(CC_BTN_ID)) return;
-  if (_injectAttempts++ > 30) return;
+  if (_injectAttempts++ > 30) { injectFloatingButton(); return; }
   injectButton();
   if (!document.getElementById(CC_BTN_ID)) setTimeout(retryInject, 400);
 }
@@ -629,11 +695,12 @@ function retryInject() {
 // ── Pending context injection (receive context from other AIs) ────────────────
 function checkAndInjectPendingContext() {
   try {
-    chrome.storage.session.get(["pending_context_inject"], (result) => {
+    chrome.storage.local.get(["pending_context_inject"], (result) => {
       const pending = result["pending_context_inject"];
       if (!pending) return;
-      if (pending.target !== "claude" || Date.now() - pending.ts > 60000) return;
-      chrome.storage.session.remove(["pending_context_inject"]);
+      if (pending.target !== "claude") return;
+      if (Date.now() - pending.ts > 60000) { chrome.storage.local.remove(["pending_context_inject"]); return; }
+      chrome.storage.local.remove(["pending_context_inject"]);
 
       const context = pending.context;
       let attempts = 0;
@@ -649,8 +716,11 @@ function checkAndInjectPendingContext() {
           document.execCommand("delete", false, null);
           document.execCommand("insertText", false, context);
           el.dispatchEvent(new Event("input", { bubbles: true }));
-          // Show success banner
-          showToast("✓ Context injected — review and send!");
+          // Verify read-back instead of assuming insertText landed (editor drift is silent otherwise)
+          const probe = context.replace(/\s+/g, " ").trim().slice(0, 20);
+          const have = (el.innerText || el.textContent || "").replace(/\s+/g, " ");
+          if (probe && have.includes(probe)) showToast("✓ Context injected — review and send!");
+          else showToast("⚠️ Injection may not have landed — check the input box.");
         } else if (attempts >= maxAttempts) {
           clearInterval(poll);
           showToast("⚠️ Could not find Claude input field.");
@@ -658,7 +728,7 @@ function checkAndInjectPendingContext() {
       }, 500);
     });
   } catch (e) {
-    // chrome.storage.session may not be available in all contexts — silently fail
+    console.warn("[ContextSync] pending-context read failed:", e?.message || e);
   }
 }
 
@@ -699,5 +769,17 @@ const _navObserver = new MutationObserver(() => {
   }
 });
 _navObserver.observe(document.documentElement, { childList: true, subtree: false });
+// pushState navigations often produce no childList mutation on documentElement,
+// so also poll the URL (covers SPA nav the observer misses).
+setInterval(() => {
+  if (window.location.href !== _lastHref) {
+    _lastHref = window.location.href;
+    if (_observer) { _observer.disconnect(); _observer = null; }
+    document.getElementById(CC_BTN_ID)?.remove();
+    document.getElementById(CC_PANEL_ID)?.remove();
+    _panel = null; _panelOpen = false;
+    init();
+  }
+}, 1000);
 
 window.__contextClaw = { scrapeNow: scheduleConversationSave, scrapeMessages };

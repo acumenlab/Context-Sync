@@ -88,6 +88,9 @@ async function tryInjectContext() {
 
   injectIntoChatGPT(input, pending.context);
   await new Promise(r => setTimeout(r, 500));
+  const probe = pending.context.replace(/\s+/g, " ").trim().slice(0, 20);
+  const have = (input.value ?? input.innerText ?? input.textContent ?? "").replace(/\s+/g, " ");
+  if (probe && !have.includes(probe)) { showBanner("Injection did not land in the editor — please paste manually.", true); return; }
   showBanner("Sending context to ChatGPT…");
   const ok = await submitChatGPTInput();
   if (!ok) showBanner("Injected — please press Send manually.", true);
@@ -152,7 +155,17 @@ function downloadCurrentChat() {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function fallbackCopy(text) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove(); return ok;
+  } catch { return false; }
 }
 
 function copyCurrentChat() {
@@ -167,9 +180,13 @@ function copyCurrentChat() {
   for (const msg of messages) {
     lines.push(`${msg.type === "user" ? "User" : "ChatGPT"}: ${msg.content}`, "");
   }
-  navigator.clipboard.writeText(lines.join("\n")).then(
+  const text = lines.join("\n");
+  (navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("Clipboard API unavailable"))).then(
     () => showBanner("Conversation copied to clipboard"),
-    () => showBanner("Copy failed — try again.", true)
+    () => {
+      if (fallbackCopy(text)) showBanner("Conversation copied to clipboard");
+      else showBanner("Copy failed — clipboard unavailable. Use Download instead.", true);
+    }
   );
 }
 
@@ -188,20 +205,11 @@ function sendFromThisPage(target) {
   lines.push("---", "I'm continuing this conversation. What are your thoughts?");
 
   const context = lines.join("\n");
-  const AI_URLS = {
-    claude: "https://claude.ai/new",
-    gemini: "https://gemini.google.com/app",
-    deepseek: "https://chat.deepseek.com/",
-  };
-
-  try {
-    chrome.storage.local.set(
-      { [PENDING_INJECT_KEY]: { target, context, ts: Date.now() } },
-      () => window.open(AI_URLS[target], "_blank")
-    );
-  } catch (e) {
-    window.open(AI_URLS[target], "_blank");
-  }
+  // Route via background (tabs.create): window.open inside an async storage
+  // callback loses user activation and is silently popup-blocked in Firefox.
+  chrome.runtime.sendMessage({ action: "openAIWithContext", target, context }, (res) => {
+    if (chrome.runtime.lastError || !res?.ok) showBanner("Failed to open target tab.", true);
+  });
 }
 
 // AI options for ChatGPT panel (excludes ChatGPT itself)
@@ -343,6 +351,7 @@ function ensureStyles() {
       color: rgba(255,255,255,0.9) !important;
     }
     .cc-action-btn:active { opacity: 0.75 !important; }
+    #cc-ask-ai-btn.cc-floating { position: fixed !important; right: 16px !important; bottom: 96px !important; z-index: 2147483647 !important; background: #27272a !important; color: #fafafa !important; box-shadow: 0 4px 16px rgba(0,0,0,0.35) !important; }
   `;
   document.head.appendChild(s);
 }
@@ -481,9 +490,20 @@ function createAskAIButton() {
 
 // ChatGPT toolbar injection
 function findChatGPTSlot() {
-  const plusBtn = document.querySelector('button[data-testid="composer-plus-btn"]');
+  const plusBtn = document.querySelector('button[data-testid="composer-plus-btn"]')
+    || [...document.querySelectorAll("button[aria-label]")].find(b => /add (photos|files|more)/i.test(b.getAttribute("aria-label") || ""))
+    || document.querySelector('#prompt-textarea')?.closest('form')?.querySelector('button');
   if (!plusBtn) return null;
   return plusBtn.closest("span") || plusBtn.parentElement;
+}
+
+function injectFloatingButton() {
+  if (document.getElementById("cc-ask-ai-btn")) return;
+  ensureStyles();
+  const btn = createAskAIButton();
+  btn.classList.add("cc-floating");
+  document.body.appendChild(btn);
+  console.warn("[ContextSync] ChatGPT toolbar slot not found; Export mounted as floating fallback button.");
 }
 
 function injectChatGPTButton() {
@@ -511,7 +531,7 @@ function watchForButtonRemoval() {
 let _injectAttempts = 0;
 function retryInjectButton() {
   if (document.getElementById("cc-ask-ai-btn")) { watchForButtonRemoval(); return; }
-  if (_injectAttempts++ > 30) return;
+  if (_injectAttempts++ > 30) { injectFloatingButton(); return; }
   injectChatGPTButton();
   if (!document.getElementById("cc-ask-ai-btn")) {
     setTimeout(retryInjectButton, 500);
@@ -528,17 +548,15 @@ function scrapeAndSave() {
   if (!messages.length) return Promise.resolve({ ok: false, reason: "no messages" });
   const title = messages.find(m => m.type === "user")?.content?.slice(0, 60) || "ChatGPT conversation";
   const convId = `chatgpt_${window.location.href}`;
+  const entry = {
+    id: convId, title, url: window.location.href,
+    messages, savedAt: new Date().toISOString(),
+    source: "chatgpt", version: 1,
+  };
   return new Promise((resolve) => {
-    chrome.storage.local.get([CC_STORAGE_KEY], (res) => {
-      const all = res[CC_STORAGE_KEY] || [];
-      const idx = all.findIndex(c => c.id === convId);
-      const entry = {
-        id: convId, title, url: window.location.href,
-        messages, savedAt: new Date().toISOString(),
-        source: "chatgpt", version: 1,
-      };
-      if (idx >= 0) all[idx] = entry; else all.unshift(entry);
-      chrome.storage.local.set({ [CC_STORAGE_KEY]: all }, () => resolve({ ok: true }));
+    chrome.runtime.sendMessage({ action: "upsertConversation", conversation: entry }, (res) => {
+      if (chrome.runtime.lastError || !res?.ok) { resolve({ ok: false, reason: res?.error || chrome.runtime.lastError?.message }); return; }
+      resolve({ ok: true });
     });
   });
 }

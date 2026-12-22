@@ -34,9 +34,11 @@ function bindUI() {
   document.getElementById("export-btn").addEventListener("click", exportAllHandler);
 
   document.getElementById("clear-all-btn").addEventListener("click", () => {
-    chrome.storage.local.set({ [STORAGE_KEY]: [] }, () => {
-      loadAndRender();
-      showToast("Cleared all conversations");
+    const done = () => { loadAndRender(); showToast("Cleared all conversations"); };
+    chrome.runtime.sendMessage({ action: "clearConversations" }, (res) => {
+      if (chrome.runtime.lastError || !res?.ok) {
+        chrome.storage.local.set({ [STORAGE_KEY]: [] }, done); // fallback
+      } else done();
     });
   });
 
@@ -251,27 +253,33 @@ function createConversationCard(conv) {
 ========================= */
 
 function deleteConversation(id, cardEl) {
-  chrome.storage.local.get([STORAGE_KEY], (res) => {
-    const conversations = res[STORAGE_KEY] || [];
-    const updated = conversations.filter((c) => c.id !== id);
-
-    chrome.storage.local.set({ [STORAGE_KEY]: updated }, () => {
-      cardEl.style.transition = "opacity 0.15s, transform 0.15s";
-      cardEl.style.opacity = "0";
-      cardEl.style.transform = "translateX(6px)";
-      setTimeout(() => {
-        cardEl.remove();
-        _allConversations = updated;
-        updateStats(updated);
-        const list = document.getElementById("conversations-list");
-        if (!list.querySelector(".conv-card")) {
-          const empty = document.getElementById("empty-state");
-          empty.style.display = "flex";
-          list.appendChild(empty);
-        }
-      }, 150);
-      showToast("Conversation deleted");
-    });
+  const animateOut = (remaining) => {
+    cardEl.style.transition = "opacity 0.15s, transform 0.15s";
+    cardEl.style.opacity = "0";
+    cardEl.style.transform = "translateX(6px)";
+    setTimeout(() => {
+      cardEl.remove();
+      _allConversations = remaining;
+      updateStats(remaining);
+      const list = document.getElementById("conversations-list");
+      if (!list.querySelector(".conv-card")) {
+        const empty = document.getElementById("empty-state");
+        empty.style.display = "flex";
+        list.appendChild(empty);
+      }
+    }, 150);
+    showToast("Conversation deleted");
+  };
+  chrome.runtime.sendMessage({ action: "deleteConversation", id }, (bgRes) => {
+    if (!chrome.runtime.lastError && bgRes?.ok) {
+      chrome.storage.local.get([STORAGE_KEY], (res) => animateOut(res[STORAGE_KEY] || []));
+    } else {
+      // Fallback: direct write if background is unavailable.
+      chrome.storage.local.get([STORAGE_KEY], (res) => {
+        const updated = (res[STORAGE_KEY] || []).filter((c) => c.id !== id);
+        chrome.storage.local.set({ [STORAGE_KEY]: updated }, () => animateOut(updated));
+      });
+    }
   });
 }
 
@@ -288,7 +296,7 @@ function exportConversation(conv) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function exportAllHandler() {
