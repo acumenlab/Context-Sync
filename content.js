@@ -21,8 +21,12 @@ function restoreCodeBlocks(text, blocks) {
 }
 
 // ── Single-message compressor ─────────────────────────────────────────────────
+// Set when the background reports no API key configured, so autosaves stop
+// paying a messaging round-trip per message for the rest of this page session.
+let _compressionUnavailable = false;
 async function compressMessage(message) {
   const { content, type } = message;
+  if (_compressionUnavailable) return { ...message, compressed: false };
   if (!content || content.length < 120) return { ...message, compressed: false };
 
   const { stripped, blocks } = extractCodeBlocks(content);
@@ -34,6 +38,7 @@ async function compressMessage(message) {
       { action: "compressMessage", type, content: stripped },
       (response) => {
         if (chrome.runtime.lastError || !response?.ok || !response?.compressed) {
+          if (!chrome.runtime.lastError && /no gemini api key/i.test(response?.error || "")) _compressionUnavailable = true;
           resolve({ ...message, compressed: false });
           return;
         }
@@ -46,16 +51,14 @@ async function compressMessage(message) {
 
 // ── Conversation compressor ───────────────────────────────────────────────────
 async function compressConversation(messages) {
-  const userMessages = messages.filter((m) => m.type === "user").slice(-5);
-  const assistantMessages = messages.filter((m) => m.type === "assistant").slice(-5);
-
-  const keptUserSet = new Set(userMessages.map((m) => m.timestamp + m.content.slice(0, 40)));
-  const keptAssistantSet = new Set(assistantMessages.map((m) => m.timestamp + m.content.slice(0, 40)));
-
-  const kept = messages.filter((m) => {
-    const key = m.timestamp + m.content.slice(0, 40);
-    return m.type === "user" ? keptUserSet.has(key) : keptAssistantSet.has(key);
-  });
+  // Keep the last 5 of each role by POSITION (not content keys: every message
+  // in one scrape shares a timestamp, so duplicate prefixes collided).
+  const keepIdx = new Set();
+  for (const type of ["user", "assistant"]) {
+    const idxs = messages.map((m, i) => (m.type === type ? i : -1)).filter(i => i >= 0);
+    idxs.slice(-5).forEach(i => keepIdx.add(i));
+  }
+  const kept = messages.filter((_, i) => keepIdx.has(i));
 
   return await Promise.all(kept.map((msg) => compressMessage(msg)));
 }

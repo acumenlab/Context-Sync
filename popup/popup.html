@@ -5,9 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Context Sync</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <!-- No remote fonts: MV3 extension-page CSP blocks them and they contradict the data-collection declaration. popup.css falls back to system-ui. -->
   <link rel="stylesheet" href="popup.css" />
 </head>
 
@@ -67,6 +65,7 @@
         </svg>
         Export all
       </button>
+      <button id="gemini-key-btn" class="btn btn-ghost" title="Set optional Gemini API key for compression">🔑 Key</button>
       <button id="clear-all-btn" class="btn btn-danger" title="Delete all">
         <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24"
           fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -76,6 +75,12 @@
         Clear all
       </button>
     </footer>
+
+    <!-- Gemini API key row (optional compression; stored locally, never in source) -->
+    <div id="key-row" class="key-row">
+      <input id="key-input" class="key-input" type="password" placeholder="Paste Gemini API key (blank clears)" autocomplete="off" />
+      <button id="key-save-btn" class="btn btn-ghost">Save</button>
+    </div>
 
     <!-- Toast -->
     <div id="toast" class="toast" aria-live="polite"></div>

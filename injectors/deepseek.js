@@ -515,9 +515,12 @@ function createAskAIButton() {
     e.stopPropagation();
     _panelOpen ? closePanel() : openPanel(btn);
   });
-  document.addEventListener("click", (e) => {
-    if (_panelOpen && !_panel?.contains(e.target) && e.target !== btn) closePanel();
-  });
+  if (!createAskAIButton._outsideBound) {
+    createAskAIButton._outsideBound = true;
+    document.addEventListener("click", (e) => {
+      if (_panelOpen && !_panel?.contains(e.target) && !e.target.closest?.("#cc-ask-ai-btn")) closePanel();
+    });
+  }
   return btn;
 }
 

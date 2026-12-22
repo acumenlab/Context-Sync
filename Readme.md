@@ -7,7 +7,7 @@
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 ![Status](https://img.shields.io/badge/Status-Active-success)
 ![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)
-![Version](https://img.shields.io/badge/Version-1.1.0-purple)
+![Version](https://img.shields.io/badge/Version-1.2.2-purple)
 
 > **Fork notice:** This is a Firefox-compatible fork of [Vineetpandey0/Context-Sync](https://github.com/Vineetpandey0/Context-Sync), originally created by [Vineet Pandey](https://github.com/Vineetpandey0). All original design, code, and credit belong to the original author. This fork adds Firefox support while keeping the Chrome extension working.
 
@@ -309,19 +309,15 @@ Click **"Export all"** in the footer to download every saved conversation as a s
 2. Sign in with your Google account
 3. Click **"Create API Key"** and copy it
 
-### Step 2 — Add the key to background.js
+### Step 2 — Add the key in the popup
 
-```javascript
-// Before:
-const GEMINI_API_KEY = "";
+Click the **🔑 Key** button in the extension popup footer, paste your key, and click **Save**. The key is stored in `chrome.storage.local` on this device only — never edit/store it in source code (a key committed to a repo or shipped in a store build is public). This works in both the unpacked and the signed Firefox/Chrome builds. Leave it blank to keep compression off.
 
-// After:
-const GEMINI_API_KEY = "AIzaSy...yourkey...";
-```
+> No key configured? Saving still works — compression is simply skipped, with no per-message overhead.
 
-### Step 3 — Reload the extension
+### Step 3 — Reload the extension (only if you changed code)
 
-Go to `chrome://extensions` → find Context Sync → click the **refresh** (↺) icon.
+For a code change: `chrome://extensions` (Chrome) or `about:addons` (Firefox) → find Context Sync → click the **refresh** (↺) icon. Adding a key in Step 2 needs no reload.
 
 ### What compression does
 
@@ -365,7 +361,7 @@ Every supported AI has a native **Export** button injected directly into its too
 
 | Platform | Injection method | Auto-submit |
 |---|---|---|
-| Claude | `chrome.storage.local` pending key + `execCommand` | ✅ Yes |
+| Claude | `chrome.storage.local` pending key + `execCommand`, read-back verified | Manual (review, then send) |
 | ChatGPT | ProseMirror `execCommand + insertText` | ✅ Yes |
 | Gemini | Quill `innerHTML` + Angular event chain (triple-fire) | ✅ Yes |
 | DeepSeek | Native textarea setter + React synthetic events | ✅ Yes |

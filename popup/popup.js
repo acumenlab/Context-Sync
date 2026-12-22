@@ -42,6 +42,22 @@ function bindUI() {
     });
   });
 
+  const keyRow = document.getElementById("key-row");
+  document.getElementById("gemini-key-btn").addEventListener("click", () => {
+    keyRow.classList.toggle("visible");
+    if (keyRow.classList.contains("visible")) document.getElementById("key-input").focus();
+  });
+  document.getElementById("key-save-btn").addEventListener("click", () => {
+    const value = document.getElementById("key-input").value.trim();
+    const done = () => {
+      document.getElementById("key-input").value = "";
+      keyRow.classList.remove("visible");
+      showToast(value ? "Gemini key saved (applies to new saves)" : "Gemini key cleared");
+    };
+    if (value) chrome.storage.local.set({ gemini_api_key: value }, done);
+    else chrome.storage.local.remove(["gemini_api_key"], done);
+  });
+
   const searchInput = document.getElementById("search-input");
   const clearSearch = document.getElementById("clear-search");
 
@@ -63,24 +79,14 @@ function loadAndRender() {
   chrome.storage.local.get([STORAGE_KEY], (res) => {
     const all = res[STORAGE_KEY] || [];
 
-    // Get the active tab URL to detect which AI is currently open
+    // Show every saved conversation (the previous filter returned true for
+    // all rows; the active-tab detection below is retained for future use).
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       const activeUrl = tabs[0]?.url || "";
       const activeHost = getHostKey(activeUrl);
+      void activeHost;
 
-      // Keep a conversation if:
-      //  1. It matches the current active AI tab's host (current session)
-      //  2. Or it has source = a different AI (meaning it was exported from another AI)
-      //  3. Or it was explicitly tagged as exported
-      const relevant = all.filter((c) => {
-        const src = c.source || detectSource(c.url);
-        // Always show if it's from the current active AI
-        if (activeHost && src === activeHost) return true;
-        // Always show if it has a source (was exported/scraped from an AI)
-        if (src) return true;
-        // Show Claude conversations (default — content.js always sets source)
-        return true;
-      });
+      const relevant = all;
 
       renderConversations(relevant);
       updateStats(relevant);

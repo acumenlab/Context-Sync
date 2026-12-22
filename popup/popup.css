@@ -379,6 +379,28 @@ body {
 }
 .btn-danger:hover { background: rgba(224,82,82,0.07); border-color: rgba(224,82,82,0.35); }
 
+/* ── Gemini key row ─────────────────────────────────────────────────────────── */
+.key-row {
+  display: none;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--surface-2);
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.key-row.visible { display: flex; }
+.key-input {
+  flex: 1;
+  background: var(--surface-3);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 11px;
+  padding: 6px 8px;
+  outline: none;
+}
+
 /* ── Toast ────────────────────────────────────────────────────────────────────── */
 .toast {
   position: fixed;

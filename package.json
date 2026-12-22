@@ -1,0 +1,12 @@
+{
+  "name": "context-sync",
+  "version": "1.2.2",
+  "private": true,
+  "description": "Save, copy, download and port AI conversation context across Claude, ChatGPT, Gemini and DeepSeek.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/background.test.mjs",
+    "check": "node --check background.js && node --check content.js && node --check popup/popup.js && node --check injectors/chatgpt.js && node --check injectors/gemini.js && node --check injectors/deepseek.js"
+  }
+}

@@ -8,12 +8,22 @@ const GEMINI_API_URL =
   "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
 
 // ── Gemini API call ─────────────────────────────────────────────
+async function getGeminiApiKey() {
+  // Prefer a user-supplied key from storage (set via popup); fall back to the
+  // source constant for backwards compatibility. Never hard-code keys in source.
+  try {
+    const stored = await chrome.storage.local.get(["gemini_api_key"]);
+    return stored?.gemini_api_key || GEMINI_API_KEY || "";
+  } catch { return GEMINI_API_KEY || ""; }
+}
+
 async function callGemini(systemPrompt, userPrompt) {
-  if (!GEMINI_API_KEY) {
+  const apiKey = await getGeminiApiKey();
+  if (!apiKey) {
     throw new Error("No Gemini API key");
   }
 
-  const res = await fetch(`${GEMINI_API_URL}?key=${GEMINI_API_KEY}`, {
+  const res = await fetch(`${GEMINI_API_URL}?key=${apiKey}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
