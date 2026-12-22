@@ -58,29 +58,6 @@ function injectIntoChatGPT(el, context) {
   }
 }
 
-async function submitChatGPTInput() {
-  for (let i = 0; i < 20; i++) {
-    const btn = document.querySelector(
-      '[data-testid="send-button"]:not([disabled]):not([aria-disabled="true"]),' +
-      'button[aria-label="Send message"]:not([disabled]),' +
-      'button[aria-label*="Send" i]:not([disabled]):not([aria-disabled="true"]),' +
-      'form button[type="submit"]:not([disabled]):not([aria-disabled="true"])'
-    );
-    if (btn) { btn.click(); return true; }
-    await new Promise(r => setTimeout(r, 200));
-  }
-  const inp = findChatGPTInput();
-  if (inp) {
-    inp.focus();
-    inp.dispatchEvent(new KeyboardEvent("keydown", {
-      key: "Enter", code: "Enter", keyCode: 13,
-      bubbles: true, cancelable: true, composed: true,
-    }));
-    return true;
-  }
-  return false;
-}
-
 async function tryInjectContext() {
   let pending;
   try {
@@ -104,9 +81,7 @@ async function tryInjectContext() {
   const probe = pending.context.replace(/\s+/g, " ").trim().slice(0, 20);
   const have = (input.value ?? input.innerText ?? input.textContent ?? "").replace(/\s+/g, " ");
   if (probe && !have.includes(probe)) { showBanner("Injection did not land in the editor — please paste manually.", true); return; }
-  showBanner("Sending context to ChatGPT…");
-  const ok = await submitChatGPTInput();
-  if (!ok) showBanner("Injected — please press Send manually.", true);
+  showBanner("✓ Context injected — review and send.");
 }
 
 

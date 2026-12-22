@@ -44,27 +44,6 @@ function injectIntoDeepSeek(el, context) {
   }
 }
 
-async function submitDeepSeekInput() {
-  for (let i = 0; i < 20; i++) {
-    const btn = document.querySelector(
-      'button[aria-label*="Send" i]:not([disabled]),' +
-      'button[type="submit"]:not([disabled])'
-    );
-    if (btn) { btn.click(); return true; }
-    await new Promise(r => setTimeout(r, 200));
-  }
-  const inp = findDeepSeekInput();
-  if (inp) {
-    inp.focus();
-    inp.dispatchEvent(new KeyboardEvent("keydown", {
-      key: "Enter", code: "Enter", keyCode: 13,
-      bubbles: true, cancelable: true, composed: true,
-    }));
-    return true;
-  }
-  return false;
-}
-
 async function tryInjectContext() {
   let pending;
   try {
@@ -88,9 +67,7 @@ async function tryInjectContext() {
   const probe = pending.context.replace(/\s+/g, " ").trim().slice(0, 20);
   const have = (input.value ?? input.innerText ?? input.textContent ?? "").replace(/\s+/g, " ");
   if (probe && !have.includes(probe)) { showBanner("Injection did not land in the editor — please paste manually.", true); return; }
-  showBanner("Sending context to DeepSeek…");
-  const ok = await submitDeepSeekInput();
-  if (!ok) showBanner("Injected — please press Send manually.", true);
+  showBanner("✓ Context injected — review and send.");
 }
 
 

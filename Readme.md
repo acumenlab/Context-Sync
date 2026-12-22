@@ -90,7 +90,7 @@ This is the problem **Context Sync** was built to solve.
 │                                                                              │
 │  Claude / ChatGPT / Gemini / DeepSeek  ──▶  🦞 Context Sync  ──▶  Capsule  │
 │                                                                              │
-│  Capsule  ──▶  One click  ──▶  Any AI (auto-injected & auto-submitted)      │
+│  Capsule  ──▶  One click  ──▶  Any AI (auto-injected, review & send)       │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -99,7 +99,7 @@ This is the problem **Context Sync** was built to solve.
 
 1. **Silently watches** your conversations on Claude, ChatGPT, Gemini, and DeepSeek using DOM observers
 2. **Automatically saves** every message as you chat — no manual action needed
-3. **Injects a native Export button** into every supported AI's toolbar — open a panel, pick a target AI, and your context is auto-injected and auto-submitted
+3. **Injects a native Export button** into every supported AI's toolbar — open a panel, pick a target AI, and your context is auto-injected for you to review and send
 4. **Lets you Copy** the conversation to clipboard as plain text in one click
 5. **Lets you Download** the conversation as a portable JSON capsule in one click
 6. **Shows all conversations in a unified popup** with colour-coded source badges and per-card export/delete controls
@@ -131,7 +131,7 @@ No cloud servers. No sign-up. Everything runs locally in your browser.
 | Native Export button injected into ChatGPT toolbar | ✅ Live |
 | Native Export button injected into Gemini toolbar | ✅ Live |
 | Native Export button injected into DeepSeek toolbar | ✅ Live |
-| Send context to another AI (opens tab + auto-injects + auto-submits) | ✅ Live |
+| Send context to another AI (opens tab + auto-injects, review before send) | ✅ Live |
 | **Copy conversation to clipboard** (plain text) | ✅ Live |
 | **Download conversation as JSON** directly from page | ✅ Live |
 | Animated panel with smooth open/close | ✅ Live |
@@ -166,7 +166,7 @@ No cloud servers. No sign-up. Everything runs locally in your browser.
 
 ![Injected Export Panel](assets/InjectedUI.png)
 
-> Clicking the **Export** button injected into the AI's toolbar opens this panel. Pick a destination AI to auto-inject the context, or use the **Copy** / **Download** buttons at the bottom to grab the conversation instantly.
+> Clicking the **Export** button injected into the AI's toolbar opens this panel. Pick a destination AI to auto-inject the context for review, or use the **Copy** / **Download** buttons at the bottom to grab the conversation instantly.
 
 ---
 
@@ -204,11 +204,11 @@ No cloud servers. No sign-up. Everything runs locally in your browser.
 
 **`content.js`** — Runs on every `claude.ai` page. Sets up a `MutationObserver` that watches the DOM for changes. When a new message appears, it triggers a debounced save (1.5 s delay to avoid saving mid-stream). Scrapes both user messages (`[data-testid="user-message"]`) and assistant responses (`.font-claude-response`), preserving code blocks. Injects the Export button with a panel offering send-to-AI, Copy, and Download.
 
-**`injectors/chatgpt.js`** — Runs on `chatgpt.com`. Scrapes via `[data-message-author-role]`. Injects the Export button into ChatGPT's composer toolbar. On injection, fills the ProseMirror editor via `execCommand + insertText` and auto-clicks Send. Also exposes Copy and Download.
+**`injectors/chatgpt.js`** — Runs on `chatgpt.com`. Scrapes via `[data-message-author-role]`. Injects the Export button into ChatGPT's composer toolbar. On injection, fills the ProseMirror editor via `execCommand + insertText` and leaves it for the user to review and send. Also exposes Copy and Download.
 
-**`injectors/gemini.js`** — Runs on `gemini.google.com`. Scrapes from Angular's `user-query-content` and `model-response` elements. Injects the Export button near the toolbox drawer. Injects into the Quill editor by setting `innerHTML` and firing the full Angular event chain, then auto-submits. Triple-fires context check (0 ms / 1.5 s / 3 s) to survive Angular hydration delays. Exposes Copy and Download.
+**`injectors/gemini.js`** — Runs on `gemini.google.com`. Scrapes from Angular's `user-query-content` and `model-response` elements. Injects the Export button near the toolbox drawer. Injects into the Quill editor via `execCommand insertText` (with a DOM/event fallback) and leaves it for the user to review and send. Triple-fires context check (0 ms / 1.5 s / 3 s) to survive Angular hydration delays. Exposes Copy and Download.
 
-**`injectors/deepseek.js`** — Runs on `chat.deepseek.com`. Scrapes and saves DeepSeek conversations. Injects the Export button styled to match DeepSeek's native design. Handles context injection into the textarea and auto-submit. Exposes Copy and Download.
+**`injectors/deepseek.js`** — Runs on `chat.deepseek.com`. Scrapes and saves DeepSeek conversations. Injects the Export button styled to match DeepSeek's native design. Handles context injection into the textarea and leaves it for the user to review and send. Exposes Copy and Download.
 
 **`background.js`** — The service worker. Holds the Gemini API key securely (never in content scripts). Handles compression requests. Listens for `scrapeActiveTab` from the popup and routes `scrapeNow` to the correct content script.
 
@@ -353,7 +353,7 @@ Every supported AI has a native **Export** button injected directly into its too
 └─────────────────────────────┘
 ```
 
-4. **Click a target AI** — a new tab opens, the context is typed into the input, and the Send button is automatically clicked. The AI receives full context and responds immediately.
+4. **Click a target AI** — a new tab opens and the context is typed into the input for you to review. Nothing is sent until you press Send.
 5. **Click Copy** — the conversation is formatted as plain text and written to your clipboard
 6. **Click Download** — the conversation is saved as a `.json` capsule to your computer
 
@@ -362,9 +362,9 @@ Every supported AI has a native **Export** button injected directly into its too
 | Platform | Injection method | Auto-submit |
 |---|---|---|
 | Claude | `chrome.storage.local` pending key + `execCommand`, read-back verified | Manual (review, then send) |
-| ChatGPT | ProseMirror `execCommand + insertText` | ✅ Yes |
-| Gemini | Quill `innerHTML` + Angular event chain (triple-fire) | ✅ Yes |
-| DeepSeek | Native textarea setter + React synthetic events | ✅ Yes |
+| ChatGPT | ProseMirror `execCommand + insertText`, read-back verified | Manual (review, then send) |
+| Gemini | Quill `execCommand insertText` + DOM/event fallback, read-back verified | Manual (review, then send) |
+| DeepSeek | Native textarea setter + React synthetic events, read-back verified | Manual (review, then send) |
 
 Each injector uses multiple fallback selectors and a MutationObserver to survive SPA re-renders.
 
@@ -594,8 +594,8 @@ A: Only if you add a Gemini API key for compression. Without it, everything stay
 **Q: The Export button doesn't appear in the toolbar.**  
 A: The injectors retry up to 30 times (every 500 ms) and watch via MutationObserver. Try refreshing the page. If it consistently fails, the host site may have updated its DOM — please open an issue.
 
-**Q: Context was injected but the AI didn't auto-submit.**  
-A: Injectors wait up to 4 s for the Send button to become enabled. If it times out, a banner appears asking you to press Send manually.
+**Q: Did the context get sent automatically?**
+A: No. Every receiver injects the context and stops so you can review and edit it before pressing Send yourself. If injection fails, a banner appears asking you to paste manually.
 
 **Q: What happens when an AI site changes its DOM?**  
 A: Each injector has multiple fallback selectors. We'll push fixes as sites update. If you notice a break, open an issue with the platform name.

@@ -67,17 +67,13 @@ function findGeminiInput() {
 // BLOCK B — Correct injection for Quill / contenteditable
 // ═══════════════════════════════════════════════════════════════════════════════
 
-// ── Most reliable injection for Quill contenteditable
-function injectIntoGemini(el, text) {
-  // 1. Focus
-  el.click();
-  el.focus();
-
-  // 2. Remove Quill's blank placeholder class
-  el.classList.remove("ql-blank");
-
-  // 3. Build Quill-format HTML (each line = <p>, empty lines = <p><br></p>)
-  const html = text.split("\n").map(line => {
+// ── Quill / Angular-safe injection
+// Quill only updates its internal model from real editing events. Writing
+// innerHTML directly makes the text appear briefly but leaves Angular's model
+// empty (Send stays disabled and the content is cleared). Native execCommand
+// editing fires trusted beforeinput/input events that Quill/Angular process.
+function geminiHtml(text) {
+  return text.split("\n").map(line => {
     if (!line.trim()) return "<p><br></p>";
     const escaped = line
       .replace(/&/g, "&amp;")
@@ -85,11 +81,9 @@ function injectIntoGemini(el, text) {
       .replace(/>/g, "&gt;");
     return `<p>${escaped}</p>`;
   }).join("");
+}
 
-  // 4. Set innerHTML directly
-  el.innerHTML = html;
-
-  // 5. Place cursor at end so Quill knows editing is happening
+function placeCursorAtEndGemini(el) {
   try {
     const range = document.createRange();
     const sel = window.getSelection();
@@ -99,93 +93,175 @@ function injectIntoGemini(el, text) {
     sel.removeAllRanges();
     sel.addRange(range);
   } catch (_) { }
+}
 
-  // 6. Fire the full event chain to update Angular/Quill state
+function injectIntoGeminiExec(el, text) {
+  el.click();
+  el.focus();
+  el.classList.remove("ql-blank");
+
+  // Select only the editor's contents (not the whole page), then let
+  // insertText replace the selection through the native editing pipeline.
+  let selected = false;
+  try {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    selected = true;
+  } catch (_) { }
+  if (!selected) {
+    try { document.execCommand("selectAll", false, null); } catch (_) { }
+  }
+
+  let ok = false;
+  try { ok = document.execCommand("insertText", false, text); } catch (_) { }
+  if (!ok) {
+    try { ok = document.execCommand("insertHTML", false, geminiHtml(text)); } catch (_) { }
+  }
+  placeCursorAtEndGemini(el);
+  return ok;
+}
+
+function injectIntoGeminiFallback(el, text) {
+  el.click();
+  el.focus();
+  el.classList.remove("ql-blank");
+  el.innerHTML = geminiHtml(text);
+  placeCursorAtEndGemini(el);
+
   el.dispatchEvent(new Event("focus", { bubbles: true }));
   el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, inputType: "insertText", data: text }));
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
-
-  console.log("[CC] ✍️ Injected", text.length, "chars");
 }
 
+function injectIntoGemini(el, text) {
+  const ok = injectIntoGeminiExec(el, text);
+  if (!ok) injectIntoGeminiFallback(el, text);
+  console.log("[CC] ✍️ Injected", text.length, "chars", ok ? "(execCommand)" : "(DOM fallback)");
+}
 
-// ── Check if Quill field is still empty
-function isQuillEmpty(el) {
-  const t = (el.innerText || "").trim();
-  return !t || el.innerHTML === "<p><br></p>";
+function geminiHasText(el, probe) {
+  if (!el || !el.isConnected) return false;
+  const have = (el.value ?? el.innerText ?? el.textContent ?? "").replace(/\s+/g, " ");
+  return !probe || have.includes(probe);
+}
+
+// Inject into the live Gemini editor and verify it survives Angular hydration.
+// A fresh tab can expose an early .ql-editor that Angular later replaces; if
+// we verify against that detached node we falsely report success while the
+// visible editor stays empty. Re-querying on every check and requiring the
+// text to persist across a render tick catches both cases.
+async function injectAndVerifyGemini(context) {
+  const probe = context.replace(/\s+/g, " ").trim().slice(0, 20);
+  // Larger handoffs take longer for Quill/Angular to process; allow extra
+  // settle time instead of treating a slow update as success.
+  const settleMs = Math.min(2000, 700 + Math.floor(context.length / 100));
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let editor = findGeminiInput();
+    if (!editor) {
+      await new Promise(r => setTimeout(r, 300));
+      continue;
+    }
+
+    if (attempt === 0) {
+      // Give Angular/Quill a moment to finish hydrating the composer before
+      // the first write.
+      await new Promise(r => setTimeout(r, 300));
+      editor = findGeminiInput() || editor;
+      if (!editor.isConnected) {
+        await new Promise(r => setTimeout(r, 250));
+        continue;
+      }
+    }
+
+    console.log(`[CC] injection attempt ${attempt + 1}`);
+    injectIntoGemini(editor, context);
+    await new Promise(r => setTimeout(r, settleMs));
+
+    let current = findGeminiInput();
+    if (current && current === editor && geminiHasText(current, probe)) {
+      // Confirm it survives another Angular render tick.
+      await new Promise(r => setTimeout(r, Math.max(500, settleMs / 2)));
+      current = findGeminiInput();
+      if (current && current === editor && geminiHasText(current, probe)) {
+        console.log("[CC] ✅ Injection verified in live editor");
+        return true;
+      }
+    }
+
+    // The editor node was replaced or cleared; the next attempt targets the
+    // freshly queried live one.
+    await new Promise(r => setTimeout(r, 250));
+  }
+
+  // Last resort: DOM/event write into the current live editor.
+  const editor = findGeminiInput();
+  if (editor) {
+    injectIntoGeminiFallback(editor, context);
+    await new Promise(r => setTimeout(r, settleMs));
+    const current = findGeminiInput();
+    if (current && geminiHasText(current, probe)) {
+      console.log("[CC] ✅ Injection verified after DOM fallback");
+      return true;
+    }
+  }
+  return false;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // BLOCK C — Pending context handler (reads from chrome.storage.LOCAL)
 // ═══════════════════════════════════════════════════════════════════════════════
 
-async function submitGeminiInput() {
-  for (let i = 0; i < 20; i++) {
-    const btn = document.querySelector(
-      'button[aria-label="Send message"]:not([aria-disabled="true"]):not([disabled])'
-    );
-    if (btn) {
-      console.log("[CC] 🚀 Clicking Send button");
-      btn.click();
-      return true;
-    }
-    await new Promise(r => setTimeout(r, 200));
-  }
-  const inp = findGeminiInput();
-  if (inp) {
-    console.warn("[CC] Send btn not enabled — trying Enter key");
-    inp.focus();
-    inp.dispatchEvent(new KeyboardEvent("keydown", {
-      key: "Enter", code: "Enter", keyCode: 13,
-      bubbles: true, cancelable: true, composed: true,
-    }));
-    return true;
-  }
-  return false;
-}
+let _injectInFlight = false;
 
 async function tryInjectContext() {
-  let pending;
+  if (_injectInFlight) return;
+  _injectInFlight = true;
   try {
-    const result = await chrome.storage.local.get([PENDING_INJECT_KEY]);
-    pending = result[PENDING_INJECT_KEY];
-  } catch (e) {
-    console.warn("[CC] storage error:", e.message);
-    return;
-  }
+    let pending;
+    try {
+      const result = await chrome.storage.local.get([PENDING_INJECT_KEY]);
+      pending = result[PENDING_INJECT_KEY];
+    } catch (e) {
+      console.warn("[CC] storage error:", e.message);
+      return;
+    }
 
-  console.log("[CC] storage →", pending
-    ? `target=${pending.target}, age=${Math.round((Date.now() - pending.ts) / 1000)}s, len=${pending.context?.length}`
-    : "no pending data"
-  );
+    console.log("[CC] storage →", pending
+      ? `target=${pending.target}, age=${Math.round((Date.now() - pending.ts) / 1000)}s, len=${pending.context?.length}`
+      : "no pending data"
+    );
 
-  if (!pending) return;
-  if (pending.target !== "gemini") { return; }
-  if (Date.now() - pending.ts > 60000) {
-    return;
-  }
+    if (!pending) return;
+    if (pending.target !== "gemini") return;
+    if (Date.now() - pending.ts > 60000) {
+      try { await chrome.storage.local.remove([PENDING_INJECT_KEY]); } catch (_) { }
+      return;
+    }
 
-  const input = await waitForGeminiInput();
-  if (!input) {
-    showBanner("Could not find Gemini input field.", true);
-    return;
-  }
-  console.log("[CC] ✅ Input found");
+    const input = await waitForGeminiInput();
+    if (!input) {
+      showBanner("Could not find Gemini input field.", true);
+      return;
+    }
+    console.log("[CC] ✅ Input found");
 
-  try { await chrome.storage.local.remove([PENDING_INJECT_KEY]); } catch (_) { }
+    try { await chrome.storage.local.remove([PENDING_INJECT_KEY]); } catch (_) { }
 
-  injectIntoGemini(input, pending.context);
-  await new Promise(r => setTimeout(r, 600));
-  const probe = pending.context.replace(/\s+/g, " ").trim().slice(0, 20);
-  const have = (input.value ?? input.innerText ?? input.textContent ?? "").replace(/\s+/g, " ");
-  if (probe && !have.includes(probe)) { showBanner("Injection did not land in the editor — please paste manually.", true); return; }
+    const injected = await injectAndVerifyGemini(pending.context);
+    if (!injected) {
+      showBanner("Injection did not land in the editor — please paste manually.", true);
+      return;
+    }
 
-  showBanner("Sending context to Gemini…");
-  const submitted = await submitGeminiInput();
-  if (!submitted) {
-    showBanner("Injected — please press Send manually.", true);
+    showBanner("✓ Context injected — review and send.");
+  } finally {
+    _injectInFlight = false;
   }
 }
 
