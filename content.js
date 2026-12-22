@@ -337,9 +337,9 @@ function ensureStyles() {
       padding: 0 10px !important;
       height: 32px !important;
       background: transparent !important;
-      border: 1px solid hsl(var(--border-300, 220 10% 65%) / 0.45) !important;
+      border: 1px solid rgba(255,255,255,0.15) !important;
       border-radius: 8px !important;
-      color: hsl(var(--text-400, 220 10% 35%)) !important;
+      color: rgba(255,255,255,0.65) !important;
       cursor: pointer !important;
       font-family: inherit !important;
       font-size: 12px !important;
@@ -358,23 +358,23 @@ function ensureStyles() {
       margin-left: 8px !important;
     }
     #cc-ask-ai-btn:hover {
-      background: hsl(var(--bg-200, 220 10% 92%)) !important;
-      border-color: hsl(var(--border-200, 220 10% 75%)) !important;
-      color: hsl(var(--text-200, 220 10% 20%)) !important;
+      background: rgba(255,255,255,0.07) !important;
+      border-color: rgba(255,255,255,0.3) !important;
+      color: rgba(255,255,255,0.9) !important;
     }
     #cc-ask-ai-btn.active {
-      background: hsl(var(--bg-200, 220 10% 92%)) !important;
-      border-color: hsl(var(--border-200, 220 10% 75%)) !important;
-      color: hsl(var(--text-100, 220 10% 10%)) !important;
+      background: rgba(255,255,255,0.1) !important;
+      border-color: rgba(255,255,255,0.35) !important;
+      color: rgba(255,255,255,0.95) !important;
     }
 
     #cc-ask-ai-panel {
       position: fixed !important;
-      background: hsl(var(--bg-000, 0 0% 100%)) !important;
-      border: 1px solid hsl(var(--border-300, 220 10% 65%) / 0.5) !important;
+      background: #18181b !important;
+      border: 1px solid rgba(255,255,255,0.1) !important;
       border-radius: 14px !important;
       padding: 8px !important;
-      box-shadow: 0 8px 32px rgba(0,0,0,0.14), 0 0 0 1px rgba(0,0,0,0.03) !important;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.6) !important;
       z-index: 2147483647 !important;
       display: none !important;
       flex-direction: column !important;
@@ -393,11 +393,11 @@ function ensureStyles() {
     .cc-panel-hdr {
       font-size: 10px !important;
       font-weight: 700 !important;
-      color: hsl(var(--text-500, 220 10% 50%)) !important;
+      color: rgba(255,255,255,0.35) !important;
       text-transform: uppercase !important;
       letter-spacing: 0.8px !important;
       padding: 3px 8px 8px !important;
-      border-bottom: 1px solid hsl(var(--border-300, 220 10% 65%) / 0.35) !important;
+      border-bottom: 1px solid rgba(255,255,255,0.07) !important;
       margin-bottom: 2px !important;
     }
     .cc-ai-opt {
@@ -414,7 +414,7 @@ function ensureStyles() {
       transition: background 0.12s, transform 0.1s !important;
       text-align: left !important;
     }
-    .cc-ai-opt:hover { background: hsl(var(--bg-100, 220 10% 97%)) !important; transform: translateX(2px) !important; }
+    .cc-ai-opt:hover { background: rgba(255,255,255,0.06) !important; transform: translateX(2px) !important; }
     .cc-ai-opt:active { transform: scale(0.97) !important; }
     .cc-ai-ico {
       width: 28px !important; height: 28px !important;
@@ -422,10 +422,10 @@ function ensureStyles() {
       display: flex !important; align-items: center !important; justify-content: center !important;
       flex-shrink: 0 !important;
     }
-    .cc-ai-lbl { font-size: 13px !important; font-weight: 600 !important; color: hsl(var(--text-100, 220 10% 10%)) !important; display:block !important; }
-    .cc-ai-sub { font-size: 10px !important; color: hsl(var(--text-500, 220 10% 50%)) !important; display:block !important; margin-top:1px !important; }
-    .cc-arr { margin-left: auto !important; color: hsl(var(--text-500, 220 10% 50%)) !important; flex-shrink: 0 !important; }
-    .cc-divider { height: 1px !important; background: hsl(var(--border-300, 220 10% 65%) / 0.35) !important; margin: 3px 0 !important; }
+    .cc-ai-lbl { font-size: 13px !important; font-weight: 600 !important; color: rgba(255,255,255,0.9) !important; display:block !important; }
+    .cc-ai-sub { font-size: 10px !important; color: rgba(255,255,255,0.4) !important; display:block !important; margin-top:1px !important; }
+    .cc-arr { margin-left: auto !important; color: rgba(255,255,255,0.35) !important; flex-shrink: 0 !important; }
+    .cc-divider { height: 1px !important; background: rgba(255,255,255,0.07) !important; margin: 3px 0 !important; }
     .cc-action-row {
       display: flex !important;
       gap: 4px !important;
@@ -439,9 +439,9 @@ function ensureStyles() {
       gap: 6px !important;
       padding: 7px 10px !important;
       background: transparent !important;
-      border: 1px solid hsl(var(--border-300, 220 10% 65%) / 0.4) !important;
+      border: 1px solid rgba(255,255,255,0.08) !important;
       border-radius: 8px !important;
-      color: hsl(var(--text-400, 220 10% 35%)) !important;
+      color: rgba(255,255,255,0.55) !important;
       cursor: pointer !important;
       font-family: inherit !important;
       font-size: 11px !important;
@@ -450,9 +450,9 @@ function ensureStyles() {
       white-space: nowrap !important;
     }
     .cc-action-btn:hover {
-      background: hsl(var(--bg-100, 220 10% 97%)) !important;
-      border-color: hsl(var(--border-200, 220 10% 75%)) !important;
-      color: hsl(var(--text-200, 220 10% 20%)) !important;
+      background: rgba(255,255,255,0.07) !important;
+      border-color: rgba(255,255,255,0.18) !important;
+      color: rgba(255,255,255,0.9) !important;
     }
     .cc-action-btn:active { opacity: 0.75 !important; }
     #cc-ask-ai-btn.cc-floating {
