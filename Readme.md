@@ -7,7 +7,7 @@
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 ![Status](https://img.shields.io/badge/Status-Active-success)
 ![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)
-![Version](https://img.shields.io/badge/Version-1.2.2-purple)
+![Version](https://img.shields.io/badge/Version-2.0.0-purple)
 
 > **Fork notice:** This is a Firefox-compatible fork of [Vineetpandey0/Context-Sync](https://github.com/Vineetpandey0/Context-Sync), originally created by [Vineet Pandey](https://github.com/Vineetpandey0). All original design, code, and credit belong to the original author. This fork adds Firefox support while keeping the Chrome extension working.
 
@@ -530,9 +530,12 @@ Context-Sync/
 
 ## 🗺️ Roadmap
 
-### v1.2.2 — Firefox Support
+### v2.0.0 — Cross-AI Handoff & Firefox Support
 - [x] Firefox MV3 support via dual `background.scripts` + `background.service_worker` entries
 - [x] Gecko add-on metadata (`browser_specific_settings`) and data-collection declaration
+- [x] Unified cross-AI handoff with review-before-send and verified injection
+- [x] Empty-chat Export gating and consistent dark Export UI across platforms
+- [x] Gemini SPA lifecycle and persistent editor injection fixes
 
 ### v1.2.0 — Coming Soon
 - [ ] Storage size indicator in popup stats bar
@@ -550,7 +553,7 @@ Context-Sync/
 - [ ] **Downloads manager** — view, rename, re-download exported JSON capsules from inside the popup
 - [ ] **Rolling 10-session context window** — automatic tiered compression for older sessions
 
-### v2.0.0 — Future Vision
+### Future Vision
 - [ ] Universal "Context Capsule" standard readable by all major LLMs
 - [ ] Cross-device sync via optional encrypted cloud backup
 - [ ] Context analytics dashboard

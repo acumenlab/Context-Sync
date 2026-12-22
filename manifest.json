@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Context Sync",
-  "version": "1.2.2",
+  "version": "2.0.0",
   "description": "Automatically save and restore Claude.ai conversation context. Send context to Gemini, ChatGPT, or DeepSeek.",
 
   "permissions": [
