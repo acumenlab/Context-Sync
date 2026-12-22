@@ -15,16 +15,28 @@ async function waitForChatGPTInput(maxRetries = 60) {
 }
 
 function findChatGPTInput() {
-  // Primary: confirmed ChatGPT ProseMirror selector
+  const visible = (el) => !!el && (el.offsetParent !== null || el.getClientRects().length > 0);
+  // Current signed-in composer: ProseMirror contenteditable inside the form
+  // (the legacy #prompt-textarea id is gone from the live editor).
+  const scoped = [
+    'form [contenteditable="true"].ProseMirror',
+    'form [contenteditable="true"][role="textbox"]',
+    'form [data-composer-markdown][contenteditable="true"]',
+  ];
+  for (const sel of scoped) {
+    const el = document.querySelector(sel);
+    if (visible(el)) return el;
+  }
+  // Legacy id first among remaining, then any visible editor.
   const pm = document.querySelector('#prompt-textarea');
-  if (pm && pm.offsetParent !== null) return pm;
+  if (visible(pm)) return pm;
   const pm2 = document.querySelector('div.ProseMirror[contenteditable="true"]');
-  if (pm2 && pm2.offsetParent !== null) return pm2;
+  if (visible(pm2)) return pm2;
   const ce = document.querySelector('div[contenteditable="true"][data-id="root"]');
-  if (ce && ce.offsetParent !== null) return ce;
+  if (visible(ce)) return ce;
   // Fallback: any visible contenteditable
   for (const el of document.querySelectorAll('[contenteditable="true"]')) {
-    if (el.offsetParent !== null) return el;
+    if (visible(el)) return el;
   }
   return null;
 }
@@ -49,9 +61,10 @@ function injectIntoChatGPT(el, context) {
 async function submitChatGPTInput() {
   for (let i = 0; i < 20; i++) {
     const btn = document.querySelector(
-      '[data-testid="send-button"]:not([disabled]),' +
+      '[data-testid="send-button"]:not([disabled]):not([aria-disabled="true"]),' +
       'button[aria-label="Send message"]:not([disabled]),' +
-      'button[aria-label*="Send"]:not([disabled])'
+      'button[aria-label*="Send" i]:not([disabled]):not([aria-disabled="true"]),' +
+      'form button[type="submit"]:not([disabled]):not([aria-disabled="true"])'
     );
     if (btn) { btn.click(); return true; }
     await new Promise(r => setTimeout(r, 200));
@@ -98,18 +111,141 @@ async function tryInjectContext() {
 
 
 // BLOCK B — ChatGPT conversation scraper
-function scrapeCurrentConversation() {
+// ChatGPT has shipped several transcript markups (verified Oct–Dec 2026):
+// the 2026 app-shell rebuild dropped [data-message-author-role] entirely and
+// keys each unit as [data-*-search-unit-key="<turn>:<i>:user|assistant"]
+// inside [data-turn-key] wrappers, with h4[data-conversation-role] labels.
+// Try current markup first, legacy last; first tier yielding messages wins.
+const CC_STRIP_SELECTORS =
+  'button, svg, script, style, noscript, template, video, audio, iframe, embed, object, canvas,' +
+  ' form, input, textarea, select, [contenteditable="true"],' +
+  ' [aria-hidden="true"], [hidden], .sr-only, .turn-action-controls, [data-markdown-copy="exclude"],' +
+  ' [data-conversation-role]';
+
+function ccSerializeText(node) {
+  const BLOCK = new Set(["P", "DIV", "LI", "UL", "OL", "H1", "H2", "H3", "H4", "H5", "H6",
+    "BLOCKQUOTE", "TR", "SECTION", "ARTICLE", "TABLE", "FIGCAPTION"]);
+  let out = "";
+  const walk = (n) => {
+    if (n.nodeType === 3) { out += n.textContent; return; }
+    if (n.nodeType !== 1) return;
+    if (n.tagName === "BR") { out += "\n"; return; }
+    if (n.tagName === "HR") { out += "\n\n"; return; }
+    const block = BLOCK.has(n.tagName);
+    if (n.tagName === "PRE") { out += "\n"; for (const c of n.childNodes) walk(c); out += "\n"; return; }
+    for (const c of n.childNodes) walk(c);
+    if (block) out += "\n";
+  };
+  walk(node);
+  return out;
+}
+
+function ccExtractText(rootEl) {
+  if (!rootEl) return "";
+  const clone = rootEl.cloneNode(true);
+  clone.querySelectorAll(CC_STRIP_SELECTORS).forEach((n) => n.remove());
+  // Prefer a dedicated content container when present and non-trivial.
+  const contentSel =
+    '.whitespace-pre-wrap, .markdown, .prose, [class*="markdown"], [class*="MarkdownRoot"],' +
+    ' [data-message-content], [data-markdown-text-style], [data-testid*="message-content"]';
+  let target = clone;
+  const contentEl = clone.querySelector?.(contentSel);
+  if (contentEl && ccSerializeText(contentEl).trim().length >= 1) {
+    // Only narrow to the content node if it holds most of the candidate text,
+    // so multi-part answers (text + code) are not truncated.
+    const whole = ccSerializeText(clone).trim().length;
+    const part = ccSerializeText(contentEl).trim().length;
+    if (part >= whole * 0.6 || whole === 0) target = contentEl;
+  }
+  return ccSerializeText(target)
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function ccIsComposerChrome(el) {
+  return !!el.closest?.('form, [contenteditable="true"], textarea, [data-thread-composer-backdrop], #cc-ask-ai-panel, #cc-banner');
+}
+
+function ccUnitRole(el) {
+  for (const attr of ["data-content-search-unit-key", "data-chatgpt-search-unit-key"]) {
+    const v = el.getAttribute?.(attr);
+    if (!v) continue;
+    if (v.endsWith(":user")) return "user";
+    if (v.endsWith(":assistant")) return "assistant";
+    return null; // key present but not a user/assistant unit (reasoning, tool, …)
+  }
+  return null;
+}
+
+function ccToMessages(candidates, now) {
+  // Drop nested duplicates (an outer same-role candidate contains the inner).
+  const kept = candidates.filter((c, i) =>
+    !candidates.some((o, j) => j !== i && o.type === c.type && o.el.contains?.(c.el) && o.el !== c.el));
   const messages = [];
+  for (const { type, el } of kept) {
+    if (ccIsComposerChrome(el)) continue;
+    const content = ccExtractText(el);
+    if (content) messages.push({ type, content, format: "text", timestamp: now });
+  }
+  return messages;
+}
+
+function scrapeCurrentConversation() {
   const now = new Date().toISOString();
 
-  document.querySelectorAll("[data-message-author-role]").forEach(el => {
-    const role = el.getAttribute("data-message-author-role");
-    const type = role === "user" ? "user" : "assistant";
-    const contentEl = el.querySelector(".whitespace-pre-wrap, .markdown, [data-message-content]");
-    const content = (contentEl || el).innerText?.trim();
-    if (content) messages.push({ type, content, format: "text", timestamp: now });
+  // Tier 1 — current app-shell units: role lives in the unit key's suffix.
+  const unitCandidates = [];
+  document.querySelectorAll("[data-content-search-unit-key], [data-chatgpt-search-unit-key]").forEach((el) => {
+    const role = ccUnitRole(el);
+    if (role && !ccIsComposerChrome(el)) unitCandidates.push({ type: role, el });
   });
+  let messages = ccToMessages(unitCandidates, now);
+  if (messages.length) return messages;
 
+  // Tier 2 — sr-only role headings (h4[data-conversation-role]); scope to the
+  // smallest ancestor that does not also contain the other role's heading.
+  const headingCandidates = [];
+  document.querySelectorAll("[data-conversation-role]").forEach((h) => {
+    const role = h.getAttribute("data-conversation-role");
+    if (role !== "user" && role !== "assistant") return;
+    let scope = h.parentElement;
+    while (scope && scope.querySelector?.("[data-conversation-role]:not([data-conversation-role='" + role + "'])")) {
+      scope = scope.parentElement;
+    }
+    if (scope && !ccIsComposerChrome(scope)) headingCandidates.push({ type: role, el: scope });
+  });
+  messages = ccToMessages(headingCandidates, now);
+  if (messages.length) return messages;
+
+  // Tier 3 — intermediate turn wrappers.
+  const turnCandidates = [];
+  document.querySelectorAll('[data-turn="user"], [data-turn="assistant"]').forEach((el) => {
+    if (!ccIsComposerChrome(el)) turnCandidates.push({ type: el.getAttribute("data-turn"), el });
+  });
+  messages = ccToMessages(turnCandidates, now);
+  if (messages.length) return messages;
+
+  // Tier 4 — legacy role attributes (older builds).
+  const legacyCandidates = [];
+  document.querySelectorAll("[data-message-author-role]").forEach((el) => {
+    const role = el.getAttribute("data-message-author-role");
+    if ((role === "user" || role === "assistant") && !ccIsComposerChrome(el)) {
+      legacyCandidates.push({ type: role, el });
+    }
+  });
+  messages = ccToMessages(legacyCandidates, now);
+  if (messages.length) return messages;
+
+  console.warn(
+    "[ContextSync] ChatGPT scrape found 0 messages — selector drift likely. Counts: " +
+    `unitKeys=${document.querySelectorAll("[data-content-search-unit-key], [data-chatgpt-search-unit-key]").length}, ` +
+    `turnKey=${document.querySelectorAll("[data-turn-key]").length}, ` +
+    `roleHeadings=${document.querySelectorAll("[data-conversation-role]").length}, ` +
+    `turnAttr=${document.querySelectorAll("[data-turn]").length}, ` +
+    `legacyRole=${document.querySelectorAll("[data-message-author-role]").length}`
+  );
   return messages;
 }
 
@@ -492,55 +628,111 @@ function createAskAIButton() {
 }
 
 // ChatGPT toolbar injection
+function ccVisibleBtn() {
+  const b = document.getElementById("cc-ask-ai-btn");
+  if (!b || !b.isConnected) return null;
+  return b.getClientRects().length > 0 ? b : null;
+}
+
+function findComposerForm() {
+  const inp = findChatGPTInput();
+  return inp?.closest?.("form") || null;
+}
+
 function findChatGPTSlot() {
-  const plusBtn = document.querySelector('button[data-testid="composer-plus-btn"]')
-    || [...document.querySelectorAll("button[aria-label]")].find(b => /add (photos|files|more)/i.test(b.getAttribute("aria-label") || ""))
-    || document.querySelector('#prompt-textarea')?.closest('form')?.querySelector('button');
-  if (!plusBtn) return null;
+  const liveBtn = (b) => !!b && b.isConnected && b.getClientRects().length > 0
+    && b.getAttribute("aria-disabled") !== "true";
+  let plusBtn = document.querySelector('button[data-testid="composer-plus-btn"]');
+  if (!liveBtn(plusBtn)) {
+    plusBtn = [...document.querySelectorAll("button[aria-label]")].find(b => liveBtn(b)
+      && /add (photos|files|more)|attach|upload/i.test(b.getAttribute("aria-label") || ""));
+  }
+  if (!liveBtn(plusBtn)) {
+    // Current composer: action buttons live in the editor's form; pick the
+    // attach/plus-style button, never send/stop/voice controls.
+    const form = findComposerForm();
+    if (form) {
+      const btns = [...form.querySelectorAll("button")].filter(liveBtn);
+      plusBtn = btns.find(b => /add|attach|upload|plus|more/i.test(
+        `${b.getAttribute("aria-label") || ""} ${b.getAttribute("data-testid") || ""}`))
+        || btns.find(b => !/send|stop|voice|dictat|mic/i.test(
+          `${b.getAttribute("aria-label") || ""} ${b.getAttribute("data-testid") || ""}`))
+        || null;
+    }
+  }
+  if (!liveBtn(plusBtn)) return null;
   return plusBtn.closest("span") || plusBtn.parentElement;
 }
 
 function injectFloatingButton() {
-  if (document.getElementById("cc-ask-ai-btn")) return;
+  if (ccVisibleBtn()) return true;
+  document.getElementById("cc-ask-ai-btn")?.remove(); // stale/detached node
   ensureStyles();
   const btn = createAskAIButton();
   btn.classList.add("cc-floating");
   document.body.appendChild(btn);
   console.warn("[ContextSync] ChatGPT toolbar slot not found; Export mounted as floating fallback button.");
+  return true;
 }
 
 function injectChatGPTButton() {
-  if (document.getElementById("cc-ask-ai-btn")) return;
-  ensureStyles();
+  const existing = ccVisibleBtn();
   const slot = findChatGPTSlot();
-  if (!slot) return;
-
+  if (!slot) return false;
+  if (existing && !existing.classList.contains("cc-floating")) return true;
+  existing?.remove(); // upgrade floating -> toolbar (no duplicates)
+  ensureStyles();
   const btn = createAskAIButton();
   slot.parentElement?.insertBefore(btn, slot.nextSibling) || slot.parentElement?.appendChild(btn);
+  return !!ccVisibleBtn();
 }
 
 // BLOCK D — Keep button alive
 let _chatgptObserver = null;
+let _injectAttempts = 0;
+let _injectTimer = null;
+
+function scheduleEnsureButton(delay) {
+  clearTimeout(_injectTimer);
+  _injectTimer = setTimeout(ensureChatGPTButton, delay);
+}
+
+function ensureChatGPTButton() {
+  _injectTimer = null;
+  const existing = ccVisibleBtn();
+  if (existing && !existing.classList.contains("cc-floating")) {
+    watchForButtonRemoval();
+    return;
+  }
+  if (injectChatGPTButton()) { watchForButtonRemoval(); return; }
+  if (_injectAttempts++ < 30) {
+    scheduleEnsureButton(500);
+    return;
+  }
+  // No toolbar slot after ~15 s: floating fallback, but keep trying (slower)
+  // so a late-appearing composer slot upgrades it without a reload.
+  if (!existing) injectFloatingButton();
+  watchForButtonRemoval();
+  scheduleEnsureButton(2000);
+}
+
+function retryInjectButton() {
+  ensureChatGPTButton();
+}
+
 function watchForButtonRemoval() {
   if (_chatgptObserver) return;
   _chatgptObserver = new MutationObserver(() => {
-    if (!document.getElementById("cc-ask-ai-btn")) {
-      setTimeout(injectChatGPTButton, 300);
+    const btn = ccVisibleBtn();
+    if (!btn) {
+      _injectAttempts = 0;
+      scheduleEnsureButton(300);
+    } else if (btn.classList.contains("cc-floating")) {
+      // Composer may have just mounted; try to upgrade (debounced).
+      scheduleEnsureButton(1000);
     }
   });
   _chatgptObserver.observe(document.body, { childList: true, subtree: true });
-}
-
-let _injectAttempts = 0;
-function retryInjectButton() {
-  if (document.getElementById("cc-ask-ai-btn")) { watchForButtonRemoval(); return; }
-  if (_injectAttempts++ > 30) { injectFloatingButton(); return; }
-  injectChatGPTButton();
-  if (!document.getElementById("cc-ask-ai-btn")) {
-    setTimeout(retryInjectButton, 500);
-  } else {
-    watchForButtonRemoval();
-  }
 }
 
 // BLOCK E — Auto-save for popup display
@@ -571,8 +763,38 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 });
 
-// BLOCK F — Entry point
+// BLOCK F — Entry point + SPA navigation (mirrors content.js)
+// chatgpt.com navigates without reload (sidebar / new chat / first-send
+// redirect to /c/<id>); without re-init the Export button is stranded on
+// the previous conversation's composer until a manual reload.
+let _lastHref = window.location.href;
+let _navStarted = false;
+function handleChatGPTNav() {
+  if (window.location.href === _lastHref) return;
+  _lastHref = window.location.href;
+  _chatgptObserver?.disconnect();
+  _chatgptObserver = null;
+  clearTimeout(_injectTimer);
+  _injectTimer = null;
+  document.getElementById("cc-ask-ai-btn")?.remove();
+  document.getElementById("cc-ask-ai-panel")?.remove();
+  _panel = null;
+  _panelOpen = false;
+  _injectAttempts = 0;
+  init();
+}
+function startNavWatch() {
+  if (_navStarted) return;
+  _navStarted = true;
+  const navObserver = new MutationObserver(handleChatGPTNav);
+  navObserver.observe(document.documentElement, { childList: true, subtree: false });
+  // pushState navigations often produce no childList mutation on
+  // documentElement, so also poll the URL (covers SPA nav the observer misses).
+  setInterval(handleChatGPTNav, 1000);
+}
+
 function init() {
+  startNavWatch();
   tryInjectContext();
   retryInjectButton();
 }

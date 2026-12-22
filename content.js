@@ -349,6 +349,13 @@ function ensureStyles() {
       white-space: nowrap !important;
       outline: none !important;
       box-shadow: none !important;
+      pointer-events: auto !important;
+      box-sizing: border-box !important;
+    }
+    /* Chip-row mount: first child of Claude's composer action chip slot. */
+    #cc-ask-ai-btn.cc-chip {
+      height: 28px !important;
+      margin-left: 8px !important;
     }
     #cc-ask-ai-btn:hover {
       background: hsl(var(--bg-200, 220 10% 92%)) !important;
@@ -459,23 +466,41 @@ function ensureStyles() {
 }
 
 // ── Find exact injection point from real Claude DOM ───────────────────────────
-// Claude toolbar structure:
-//   <div class="relative flex gap-2 w-full items-center">          ← toolbar row
-//     <div class="relative flex-1 flex items-center shrink ...">   ← left side
-//       <div>                                                       ← wraps + button
-//         <button aria-label="Add files, connectors, and more">    ← the + btn
-//       <div class="flex flex-row items-center min-w-0 gap-1">     ← chip slot (inject here)
-//     <div>                                                         ← model selector
-//     <div>                                                         ← voice btn
+// Current Claude composer (Dec 2026 app-shell):
+//   <form>
+//     <fieldset data-cds="ChatComposer">
+//       <div>                                        ← action row, position:relative
+//         <div data-cds="ChatComposerActions">       ← display:contents; pointer-events:none
+//           <div>                                    ← absolutely positioned + wrapper
+//             <button data-testid="chat-input-attach">
+//           <div class="flex flex-row items-center min-w-0 gap-1"> ← chip slot (inject here)
+//         <div>                                      ← right action group (Dictate/Send)
+//
+// The chip slot is the only valid host: it already sits immediately right of
+// the + button and has pointer-events:auto. ChatComposerActions itself is
+// display:contents + pointer-events:none, so appending there makes the button
+// overlap + and become unclickable.
+function isUsableSlot(el) {
+  if (!el || !el.isConnected) return false;
+  const style = getComputedStyle(el);
+  return (
+    style.display.includes("flex") &&
+    style.display !== "none" &&
+    style.visibility !== "hidden" &&
+    style.pointerEvents !== "none"
+  );
+}
+
 function findSlot() {
-  // 1. Anchor on the + button. Exact English label first, then any locale
-  //    whose label still contains the distinctive "Add files" fragment.
-  let plusBtn = document.querySelector('button[aria-label="Add files, connectors, and more"]');
+  // 1. Anchor on the + button. data-testid is the stable hook in the new
+  //    composer; keep aria-label fallbacks for older builds/locales.
+  let plusBtn = document.querySelector('button[data-testid="chat-input-attach"]');
+  if (!plusBtn) plusBtn = document.querySelector('button[aria-label="Add files, connectors, and more"]');
   if (!plusBtn) {
     plusBtn = [...document.querySelectorAll("button[aria-label]")]
       .find(b => /add files/i.test(b.getAttribute("aria-label") || ""));
   }
-  // 2. Locale-agnostic anchor: the button immediately preceding the chat input's toolbar.
+  // 2. Locale-agnostic anchor: the first button in the composer toolbar.
   if (!plusBtn) {
     const input = document.querySelector('[data-testid="chat-input"]');
     const row = input?.closest("form") || input?.parentElement?.parentElement;
@@ -483,17 +508,16 @@ function findSlot() {
   }
   if (!plusBtn) return null;
 
-  // 3. Its grandparent is the flex-1 container. Find the chip slot inside it.
-  const flexContainer = plusBtn.closest('.relative.flex-1') || plusBtn.parentElement?.parentElement;
-  if (!flexContainer) return null;
+  // 3. Scope to the composer action layer, then find the chip slot inside it.
+  const scope = plusBtn.closest('[data-cds="ChatComposerActions"]')
+    || plusBtn.closest("form")
+    || plusBtn.closest('[data-cds="ChatComposer"]');
+  const chipSlot = scope?.querySelector('.flex.flex-row.items-center.min-w-0.gap-1');
+  if (chipSlot && isUsableSlot(chipSlot)) return chipSlot;
 
-  // 4. The chip slot is a flex row inside that container (after the + button wrapper)
-  const chipSlot = flexContainer.querySelector('.flex.flex-row.items-center.min-w-0.gap-1');
-  if (chipSlot) return chipSlot;
-
-  // 5. Fallback: insert right after the + button's wrapper div
-  const plusWrapper = plusBtn.parentElement;
-  return plusWrapper?.parentElement || null;
+  // Never fall back to the + wrapper / ChatComposerActions: that is the
+  // display:contents + pointer-events:none layer that caused the overlap.
+  return null;
 }
 
 function buildPanel() {
@@ -634,22 +658,34 @@ function createExportButton() {
 }
 
 function injectButton() {
-  if (document.getElementById(CC_BTN_ID)) return;
   ensureStyles();
   const slot = findSlot();
-  if (!slot) return;
-  slot.appendChild(createExportButton());
+  if (!slot) return false;
+
+  let btn = document.getElementById(CC_BTN_ID);
+  if (!btn) btn = createExportButton();
+  btn.classList.remove("cc-floating");
+  btn.classList.add("cc-chip");
+
+  // Move/re-parent into the chip row (first child, so attached file chips
+  // flow after Export). This also upgrades an existing floating button.
+  if (btn.parentElement !== slot || slot.firstChild !== btn) {
+    slot.insertBefore(btn, slot.firstChild);
+  }
+  return true;
 }
 
 // Last resort: if Claude's toolbar cannot be found (new DOM/locale), a visible
 // floating button beats a missing feature. Removed automatically once the
 // toolbar slot appears (observer code path re-runs injectButton).
 function injectFloatingButton() {
-  if (document.getElementById(CC_BTN_ID)) return;
   ensureStyles();
-  const btn = createExportButton();
+  let btn = document.getElementById(CC_BTN_ID);
+  if (btn && btn.classList.contains("cc-floating")) return;
+  if (!btn) btn = createExportButton();
+  btn.classList.remove("cc-chip");
   btn.classList.add("cc-floating");
-  document.body.appendChild(btn);
+  if (btn.parentElement !== document.body) document.body.appendChild(btn);
   console.warn("[ContextSync] Claude toolbar slot not found; Export mounted as floating fallback button.");
 }
 
@@ -662,19 +698,47 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
 // ── MutationObserver ──────────────────────────────────────────────────────────
 let _observer = null;
+let _ensureTimer = null;
+
+function scheduleEnsureButton(delay = 150) {
+  // Do not let a stream of characterData mutations starve the check.
+  if (_ensureTimer && delay >= 150) return;
+  clearTimeout(_ensureTimer);
+  _ensureTimer = setTimeout(ensureButton, delay);
+}
+
+function ensureButton() {
+  _ensureTimer = null;
+  const existing = document.getElementById(CC_BTN_ID);
+  const slot = findSlot();
+  if (!slot) return; // retryInject handles the floating fallback after retries
+
+  // Move a missing/floating/misplaced button into the chip row. Keep it as
+  // the first child so attached file chips flow after Export.
+  if (
+    !existing ||
+    existing.parentElement !== slot ||
+    existing.classList.contains("cc-floating") ||
+    slot.firstChild !== existing
+  ) {
+    injectButton();
+  }
+}
 
 function startObserver() {
   if (_observer) return;
   _observer = new MutationObserver((mutations) => {
-    if (mutations.some((m) => m.addedNodes.length > 0 || m.type === "characterData")) {
-      scheduleConversationSave();
-      const existing = document.getElementById(CC_BTN_ID);
-      if (!existing) setTimeout(injectButton, 300);
-      else if (existing.classList.contains("cc-floating")) setTimeout(() => {
-        const slot = findSlot();
-        if (slot) { existing.remove(); slot.appendChild(createExportButton()); }
-      }, 300);
-    }
+    const changed = mutations.some((m) => m.addedNodes.length > 0 || m.type === "characterData");
+    const added = mutations.some((m) => m.addedNodes.length > 0);
+    const lost = mutations.some((m) =>
+      [...m.removedNodes].some((n) =>
+        (n.nodeType === 1 || n.nodeType === 11) &&
+        (n.id === CC_BTN_ID || n.querySelector?.("#" + CC_BTN_ID))
+      )
+    );
+    if (changed) scheduleConversationSave();
+    if (lost) scheduleEnsureButton(50);
+    else if (added) scheduleEnsureButton(150);
   });
   _observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 }
@@ -689,10 +753,20 @@ function isConversationPage() {
 
 let _injectAttempts = 0;
 function retryInject() {
-  if (document.getElementById(CC_BTN_ID)) return;
+  const existing = document.getElementById(CC_BTN_ID);
+  const slot = findSlot();
+  if (
+    slot &&
+    existing &&
+    existing.parentElement === slot &&
+    !existing.classList.contains("cc-floating") &&
+    slot.firstChild === existing
+  ) return;
   if (_injectAttempts++ > 30) { injectFloatingButton(); return; }
   injectButton();
-  if (!document.getElementById(CC_BTN_ID)) setTimeout(retryInject, 400);
+  // Keep polling while the chip slot is missing or the button is not mounted
+  // yet; the observer upgrades a floating button once the slot appears.
+  if (!slot || !document.getElementById(CC_BTN_ID)) setTimeout(retryInject, 400);
 }
 
 // ── Pending context injection (receive context from other AIs) ────────────────
@@ -765,6 +839,7 @@ const _navObserver = new MutationObserver(() => {
   if (window.location.href !== _lastHref) {
     _lastHref = window.location.href;
     if (_observer) { _observer.disconnect(); _observer = null; }
+    clearTimeout(_ensureTimer); _ensureTimer = null;
     document.getElementById(CC_BTN_ID)?.remove();
     document.getElementById(CC_PANEL_ID)?.remove();
     _panel = null; _panelOpen = false;
@@ -778,6 +853,7 @@ setInterval(() => {
   if (window.location.href !== _lastHref) {
     _lastHref = window.location.href;
     if (_observer) { _observer.disconnect(); _observer = null; }
+    clearTimeout(_ensureTimer); _ensureTimer = null;
     document.getElementById(CC_BTN_ID)?.remove();
     document.getElementById(CC_PANEL_ID)?.remove();
     _panel = null; _panelOpen = false;
